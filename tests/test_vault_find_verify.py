@@ -31,7 +31,8 @@ def test_vault_read_pages_long_notes(tmp_path, monkeypatch):
 
 def test_vault_find_chapter_number_and_aliases(tmp_path, monkeypatch):
     _vault(tmp_path, monkeypatch)
-    for q in ("cap 33", "capítulo 33", "Capitulo 33", "33", "cap. 33"):
+    for q in ("cap 33", "capítulo 33", "Capitulo 33", "33", "cap. 33", "cap 33 hablar",
+              "qué dice el capítulo 33 sobre hablar"):
         out = tools.vault_find("Libros/enq.md", q)
         assert "33. Texto del capítulo 33." in out, q
         assert "34. Texto" not in out

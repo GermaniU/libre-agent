@@ -194,7 +194,9 @@ def vault_find(path, query, max_hits=4):
         text = f.read()
     paras = [x.strip() for x in _re.split(r"\n\s*\n", text) if x.strip()]
     q = (query or "").strip()
-    m = _re.fullmatch(r"(?:cap(?:[ií]tulo|\.)?|chapter|ch\.?)?\s*(\d{1,3})", _fold(q))
+    fq = _fold(q)
+    m = (_re.fullmatch(r"\s*(\d{1,3})\s*", fq)
+         or _re.search(r"\b(?:cap(?:itulo)?\.?|chapter|ch\.)\s*(\d{1,3})\b", fq))
     if m:
         n = m.group(1)
         start = next((i for i, x in enumerate(paras) if _re.match(rf"{n}\.\s", x)), None)
