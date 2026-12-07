@@ -20,6 +20,7 @@ import config
 import mcp_bridge
 import prompts
 import store
+import telegram_format
 
 # Entry point: configure logging once (LOG_LEVEL env overrides; default INFO).
 logging.basicConfig(
@@ -64,12 +65,17 @@ def _soul():
 
 
 def send(chat, text):
-    for i in range(0, max(len(text), 1), 3900):
-        chunk = text[i:i + 3900]
-        r = rq.post(f"{API}/sendMessage",
-                    json={"chat_id": chat, "text": chunk, "parse_mode": "Markdown"}, timeout=30)
-        if not r.ok or not r.json().get("ok"):  # broken markdown -> plain
-            rq.post(f"{API}/sendMessage", json={"chat_id": chat, "text": chunk}, timeout=30)
+    """Send a Markdown reply as Telegram HTML; a chunk Telegram rejects goes as plain text."""
+    for chunk in telegram_format.split_markdown(text or "…"):
+        body = telegram_format.md_to_telegram_html(chunk) or "…"
+        r = rq.post(f"{API}/sendMessage", timeout=30, json={
+            "chat_id": chat, "text": body, "parse_mode": "HTML",
+            "link_preview_options": {"is_disabled": True}})
+        if not r.ok or not r.json().get("ok"):
+            log.warning("Telegram rechazó el HTML (%s); reenvío en texto plano",
+                        r.text[:200] if r is not None else "?")
+            rq.post(f"{API}/sendMessage", timeout=30, json={
+                "chat_id": chat, "text": telegram_format.html_to_plain(body)[:4096]})
 
 
 MEDIA_RE = re.compile(
@@ -156,7 +162,7 @@ def _ctx_line():
 def cmd_status():
     mcps = ", ".join(sorted(state["mcps"])) or "ninguno"
     corpus = "✅" if clients.corpus_ok() else "⚠️ sin conexión"
-    return (f"🧠 *LocalAgent*\n"
+    return (f"🧠 **LocalAgent**\n"
             f"Modelo: `{state['model']}`\n"
             f"{_ctx_line()}\n"
             f"Tokens de la sesión: {state['tokens']:,} · mensajes: {len(state['messages'])}\n"
@@ -242,7 +248,7 @@ def cmd_mcp(arg):
     return f"{action}\nSin MCPs activos."
 
 
-HELP = ("🧠 *LocalAgent Bot*\n"
+HELP = ("🧠 **LocalAgent Bot**\n"
         "/status — modelo, contexto, tokens, GPU/RAM\n"
         "/model — listar o cambiar modelo\n"
         "/ctx — barra de contexto\n"
