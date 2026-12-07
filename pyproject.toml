@@ -15,6 +15,9 @@ Repository = "https://github.com/GermaniU/libre-agent"
 [project.optional-dependencies]
 dev = ["pytest>=8", "ruff>=0.6"]
 
+[tool.setuptools.packages.find]
+exclude = ["web", "evals", "design", "skills", "prompts"]
+
 [tool.setuptools.dynamic]
 dependencies = { file = ["requirements.txt"] }
 
