@@ -282,6 +282,13 @@ def _is_openai(model):
     if config.LLAMACPP_URL and _t.time() - _openai_refreshed_at > 10:
         _openai_refreshed_at = _t.time()
         _list_openai_models()
+    if model not in _openai_models and model == config.DEFAULT_MODEL and config.LLAMACPP_URL:
+        # The backend did not answer /models in time (e.g. an on-demand llama-server still
+        # waking up, ~40 s): trust the configured default instead of falling back to ollama
+        # (404). The chat request itself has a long timeout and waits for the wake-up.
+        log.info("modelo %r no listado aún en %s; uso el backend configurado",
+                 model, config.LLAMACPP_URL)
+        _openai_models[model] = config.LLAMACPP_URL
     return model in _openai_models
 
 
