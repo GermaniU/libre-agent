@@ -176,9 +176,9 @@ def _openai_payload(model, messages, temperature, options, think=None):
         payload["top_p"] = opts["top_p"]
     if opts.get("num_predict"):
         payload["max_tokens"] = opts["num_predict"]
-    # snappy assistant by default: disable the model's verbose reasoning unless the
-    # user turned Thinking on. Qwen reads this via its chat template.
-    if think is not True:
+    # think=None -> model default; only an explicit False disables reasoning. Disabling it
+    # on None broke tool-call synthesis (tool ran, empty reply). Qwen reads this via its template.
+    if think is False:
         payload["chat_template_kwargs"] = {"enable_thinking": False}
     return payload
 
