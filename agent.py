@@ -9,7 +9,9 @@ import time
 import trace
 
 import clients
+import config
 import memory
+import profile_files
 import prompts
 import skills
 
@@ -21,7 +23,7 @@ def load_soul() -> str:
 
     Single source of truth for the soul so every gateway (UI, API, bot) stays in sync.
     """
-    soul = prompts.load("soul.md")
+    soul = profile_files.read_soul() or prompts.load("soul.md")
     return soul or prompts.load("soul_fallback.md")
 
 
@@ -46,7 +48,10 @@ def build_system(soul_text, prompt, use_memory=True, k=4):
     Returns (system_text, recalled) where ``recalled`` is the list of memories used.
     """
     recalled = memory.recall(prompt, k=k) if use_memory else []
-    system = soul_text + skills.catalog()
+    show_skills = not config.TOOLS_ALLOWED or "use_skill" in config.TOOLS_ALLOWED
+    system = soul_text + (skills.catalog() if show_skills else "")
+    if use_memory and memory.is_file_backend():
+        system += profile_files.snapshot_block()
     if recalled:
         header = prompts.load("memory_recall_header.txt", "## Memory")
         system += "\n\n" + header + "\n" + "\n".join(f"- {m}" for m in recalled)

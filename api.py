@@ -54,8 +54,9 @@ app.add_middleware(
 )
 
 
-# Soul path lives under prompts/ (single source of truth loaded via agent.load_soul).
-_SOUL_PATH = os.path.join(_DIR, "prompts", "soul.md")
+# Soul path lives under prompts/ (single source of truth loaded via agent.load_soul),
+# unless a Hermes-style profile sets SOUL_PATH — then the UI edits that file instead.
+_SOUL_PATH = config.SOUL_PATH or os.path.join(_DIR, "prompts", "soul.md")
 
 
 # ---------------------------------------------------------------- models

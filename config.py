@@ -66,6 +66,34 @@ MAX_TOOL_ROUNDS = max(1, int(os.getenv("MAX_TOOL_ROUNDS", "6")))
 MCP_TOOL_DESC_MAX = int(os.getenv("MCP_TOOL_DESC_MAX", "400"))
 # Max chars returned by a single tool execution before truncating to protect small-model context.
 MAX_TOOL_RESULT_CHARS = int(os.getenv("MAX_TOOL_RESULT_CHARS", "8000"))
+# --- Hermes-style profile files (optional; everything off when unset) ---
+# Point LOCALAGENT_PROFILE_DIR at a folder with the same layout as a Hermes Agent profile:
+#   <dir>/SOUL.md, <dir>/memories/MEMORY.md, <dir>/memories/USER.md
+# so the same persona/memory can move between LocalAgent and Hermes without migration.
+PROFILE_DIR = os.path.expanduser(os.getenv("LOCALAGENT_PROFILE_DIR", "").strip())
+# Explicit soul file; defaults to <PROFILE_DIR>/SOUL.md when a profile is set.
+SOUL_PATH = os.path.expanduser(os.getenv(
+    "SOUL_PATH", os.path.join(PROFILE_DIR, "SOUL.md") if PROFILE_DIR else "").strip())
+# "mcp" (default, mcp-memory over MCP) or "file" (Hermes MEMORY.md/USER.md, fully local).
+MEMORY_BACKEND = (os.getenv("MEMORY_BACKEND", "file" if PROFILE_DIR else "mcp").strip().lower()
+                  or "mcp")
+MEMORY_DIR = os.path.expanduser(os.getenv(
+    "MEMORY_DIR", os.path.join(PROFILE_DIR, "memories") if PROFILE_DIR else "").strip())
+# Char budgets per file (Hermes defaults). Writes that would exceed them are refused.
+MEMORY_CHAR_LIMIT = int(os.getenv("MEMORY_CHAR_LIMIT", "2200"))
+USER_CHAR_LIMIT = int(os.getenv("USER_CHAR_LIMIT", "1375"))
+# Post-turn automatic fact extraction. Default ON for mcp, OFF for file: small local models
+# fill a tiny curated file with noise; with the file backend memory is written on request.
+MEMORY_AUTO_EXTRACT = os.getenv(
+    "MEMORY_AUTO_EXTRACT", "0" if MEMORY_BACKEND == "file" else "1").strip().lower() in (
+    "1", "true", "yes", "si", "sí")
+
+# --- Hard tool/vault limits (server-side, the UI cannot widen them) ---
+# Comma-separated tool names the model may ever see/execute. Empty = no restriction.
+TOOLS_ALLOWED = {s.strip() for s in os.getenv("TOOLS_ALLOWED", "").split(",") if s.strip()}
+# Comma-separated vault-relative folders the vault tools may read. Empty = whole vault.
+VAULT_ALLOW = [s.strip().strip("/") for s in os.getenv("VAULT_ALLOW", "").split(",") if s.strip()]
+
 # Tools MCP que NO se ofrecen al modelo (siguen invocables por código). Ops de mantenimiento
 # o bulk que pueden volcar payloads gigantes y reventar el contexto (p.ej. exportar TODA la
 # memoria de una). Coma-separado, override por env.

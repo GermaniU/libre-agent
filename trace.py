@@ -11,7 +11,9 @@ import threading
 
 _logger = logging.getLogger("localagent.trace")  # not 'log': this module exports log()
 
-LOG = os.path.join(os.path.dirname(os.path.abspath(__file__)), "trace.jsonl")
+# LOCALAGENT_TRACE lets each profile keep its own trace file.
+LOG = os.path.expanduser(os.getenv("LOCALAGENT_TRACE", "").strip()) or os.path.join(
+    os.path.dirname(os.path.abspath(__file__)), "trace.jsonl")
 _lock = threading.Lock()
 
 

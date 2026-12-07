@@ -12,7 +12,9 @@ import time
 
 log = logging.getLogger("localagent.store")
 
-DB = os.path.join(os.path.dirname(os.path.abspath(__file__)), "localagent.db")
+# LOCALAGENT_DB lets each profile keep its own sessions (e.g. inside the profile folder).
+DB = os.path.expanduser(os.getenv("LOCALAGENT_DB", "").strip()) or os.path.join(
+    os.path.dirname(os.path.abspath(__file__)), "localagent.db")
 _lock = threading.Lock()
 
 

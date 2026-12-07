@@ -123,7 +123,22 @@ def _in_vault(path):
     full = os.path.realpath(os.path.join(root, path or ""))
     if full != root and not full.startswith(root + os.sep):
         return None, "Error: ruta fuera del vault."
+    if config.VAULT_ALLOW:
+        allowed = [os.path.realpath(os.path.join(root, a)) for a in config.VAULT_ALLOW]
+        if not any(full == a or full.startswith(a + os.sep) for a in allowed):
+            return None, ("Error: carpeta no permitida. Solo puedes leer: "
+                          + ", ".join(config.VAULT_ALLOW))
     return full, None
+
+
+def memory_add(content, target="memory"):
+    """Save one entry in the Hermes-style profile memory (MEMORY.md or USER.md)."""
+    import memory
+    import profile_files
+    if not memory.is_file_backend():
+        return "Error: memory_add solo funciona con MEMORY_BACKEND=file."
+    ok, msg = profile_files.add_entry(content, target or "memory")
+    return msg if ok else f"No guardado: {msg}"
 
 
 def vault_read(path):
@@ -407,6 +422,7 @@ _TOOL_SCHEMAS = [
     ("list_dir", {"path": "string"}, []),
     ("run_cmd", {"command": "string", "timeout": "integer"}, ["command"]),
     ("use_skill", {"name": "string"}, ["name"]),
+    ("memory_add", {"content": "string", "target": "string"}, ["content"]),
 ]
 
 # Descriptions are externalized (kept in Spanish, the product language) so the code
@@ -417,6 +433,8 @@ _DESCRIPTIONS = json.loads(prompts.load("tools.es.json", "{}"))
 def _build_specs():
     specs = []
     for name, params, required in _TOOL_SCHEMAS:
+        if name == "memory_add" and config.MEMORY_BACKEND != "file":
+            continue  # only meaningful with the Hermes-style file memory
         info = _DESCRIPTIONS.get(name, {})
         param_desc = info.get("params", {})
         props = {p: {"type": t, "description": param_desc.get(p, "")} for p, t in params.items()}
@@ -439,19 +457,26 @@ TOOL_GROUPS = {
     "html": {"write_html"},
     "workspace": {"make_dir", "write_file", "read_file", "edit_file", "list_dir", "run_cmd"},
     "skills": {"use_skill"},
+    "memory": {"memory_add"},
 }
+
+
+def _hard_allowed(name):
+    """Server-side allowlist (config.TOOLS_ALLOWED); the request can only narrow it."""
+    return not config.TOOLS_ALLOWED or name in config.TOOLS_ALLOWED
 
 
 def specs_for(groups=None):
     """Return tool specs filtered by group names, or all ``SPECS`` when ``groups`` is None."""
     if groups is None:
-        return SPECS
+        return [s for s in SPECS if _hard_allowed(s["function"]["name"])]
     allowed = set()
     for g in groups:
         allowed.update(TOOL_GROUPS.get(g, ()))
     if not allowed:
         return []
-    return [s for s in SPECS if s["function"]["name"] in allowed]
+    return [s for s in SPECS if s["function"]["name"] in allowed
+            and _hard_allowed(s["function"]["name"])]
 
 _IMPLS = {"web_search": web_search, "web_fetch": web_fetch,
           "get_current_datetime": get_current_datetime,
@@ -460,7 +485,7 @@ _IMPLS = {"web_search": web_search, "web_fetch": web_fetch,
           "vault_list_dir": vault_list_dir,
           "make_dir": make_dir, "write_file": write_file, "read_file": read_file,
           "edit_file": edit_file, "list_dir": list_dir, "run_cmd": run_cmd,
-          "use_skill": use_skill}
+          "use_skill": use_skill, "memory_add": memory_add}
 
 
 def execute(name, args):
@@ -468,6 +493,8 @@ def execute(name, args):
     fn = _IMPLS.get(name)
     if not fn:
         return f"Error: tool desconocida '{name}'."
+    if not _hard_allowed(name):
+        return f"Error: la tool '{name}' no está permitida en esta instancia."
     try:
         if isinstance(args, str):
             args = json.loads(args or "{}")

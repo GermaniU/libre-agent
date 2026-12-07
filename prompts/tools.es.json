@@ -101,5 +101,12 @@
     "params": {
       "name": "Nombre de la skill (ej: nuevo-proyecto-python)"
     }
+  },
+  "memory_add": {
+    "description": "Guarda UNA nota breve y duradera en la memoria local del perfil. Úsala SOLO cuando el usuario lo pida explícitamente (\"recuerda que...\", \"anota que...\"). No guardes resúmenes de la conversación ni datos triviales.",
+    "params": {
+      "content": "La nota, en una o dos frases, redactada como hecho (no como orden)",
+      "target": "'user' para datos sobre el usuario (quién es, foco, etapa); 'memory' (default) para notas sobre el proceso de estudio"
+    }
   }
 }
