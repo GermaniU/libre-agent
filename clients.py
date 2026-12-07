@@ -150,6 +150,7 @@ def _build_synthesis_messages(initial_messages, calls_log):
 # Model id -> OpenAI base URL, for models served by an extra OpenAI-compatible backend
 # (llama.cpp). Populated by list_local_models(); used to route chat to the right backend.
 _openai_models = {}
+_openai_refreshed_at = 0.0  # throttle for on-demand registry refreshes in _is_openai
 
 
 def _list_openai_models():
@@ -274,7 +275,12 @@ def _is_openai(model):
     """True if `model` is served by the OpenAI-compatible backend (llama.cpp)."""
     if model in _openai_models:
         return True
-    if config.LLAMACPP_URL and not _openai_models:  # registry not populated yet
+    # Registry empty, or populated before this model was served (e.g. the backend was still
+    # loading at startup): refresh once instead of silently falling back to ollama.
+    global _openai_refreshed_at
+    import time as _t
+    if config.LLAMACPP_URL and _t.time() - _openai_refreshed_at > 10:
+        _openai_refreshed_at = _t.time()
         _list_openai_models()
     return model in _openai_models
 
