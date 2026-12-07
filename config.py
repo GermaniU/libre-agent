@@ -98,6 +98,10 @@ VERIFY_AUTHORS = os.getenv("VERIFY_AUTHORS", "")
 # Unset = no restriction (None). Set but empty = deny every tool.
 TOOLS_ALLOWED = (None if os.getenv("TOOLS_ALLOWED") is None else
                  {s.strip() for s in os.getenv("TOOLS_ALLOWED", "").split(",") if s.strip()})
+
+# MCP servers (names from mcp.json) active by default when the client selects none:
+# the web chat with no MCP ticked and the Telegram bot at startup. Unset/empty = none.
+MCP_DEFAULT = [s.strip() for s in os.getenv("MCP_DEFAULT", "").split(",") if s.strip()]
 # Comma-separated vault-relative folders the vault tools may read. Empty = whole vault.
 VAULT_ALLOW = [s.strip().strip("/") for s in os.getenv("VAULT_ALLOW", "").split(",") if s.strip()]
 
