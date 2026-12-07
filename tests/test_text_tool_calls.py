@@ -54,3 +54,46 @@ def test_braces_inside_string_value():
     calls = clients._parse_text_tool_calls(text)
     assert len(calls) == 1
     assert calls[0]["function"]["arguments"]["path"] == "x.py"
+
+
+def test_parses_qwen_xml_tool_call():
+    text = (
+        "<tool_call> <function=web_fetch> "
+        "<parameter=url> https://blog.ogwilliam.com/post/react2shell </parameter> "
+        "<parameter=max_chars> 5000 </parameter> "
+        "</function> </tool_call>"
+    )
+    calls = clients._parse_text_tool_calls(text)
+    assert len(calls) == 1
+    assert calls[0]["function"]["name"] == "web_fetch"
+    assert calls[0]["function"]["arguments"] == {
+        "url": "https://blog.ogwilliam.com/post/react2shell",
+        "max_chars": "5000",
+    }
+
+
+def test_parses_qwen_xml_with_schema_coercion():
+    import tools
+
+    text = (
+        "<tool_call><function=web_fetch>"
+        "<parameter=url>https://example.com</parameter>"
+        "<parameter=max_chars>5000</parameter>"
+        "</function></tool_call>"
+    )
+    calls = clients._parse_text_tool_calls(text, specs=tools.SPECS)
+    assert calls[0]["function"]["arguments"] == {"url": "https://example.com", "max_chars": 5000}
+
+
+def test_parses_qwen_xml_without_tool_call_wrapper():
+    text = "<function=web_search><parameter=query>React2Shell</parameter></function>"
+    calls = clients._parse_text_tool_calls(text)
+    assert len(calls) == 1
+    assert calls[0]["function"] == {"name": "web_search", "arguments": {"query": "React2Shell"}}
+
+
+def test_strip_tool_call_markup():
+    raw = "Resumen final.\n<tool_call><function=web_fetch><parameter=url>x</parameter></function></tool_call>"
+    assert clients._strip_tool_call_markup(raw) == "Resumen final."
+    only_xml = "<tool_call> <function=web_fetch> <parameter=url> x </parameter> </function> </tool_call>"
+    assert clients._strip_tool_call_markup(only_xml) == ""

@@ -54,3 +54,27 @@ def test_model_error_yields_error_and_done(monkeypatch):
     assert types == ["recall", "error", "done"]
     assert events[-1]["error"] == "ollama down"
     assert "Error del modelo" in events[-1]["reply"]
+
+
+def test_incognito_skips_memory_and_trace(monkeypatch):
+    import memory
+    import trace as trace_mod
+
+    called = []
+    monkeypatch.setattr(memory, "recall", lambda *a, **k: called.append("recall") or ["x"])
+    monkeypatch.setattr(memory, "remember_from_exchange", lambda *a, **k: called.append("save") or ["y"])
+    monkeypatch.setattr(trace_mod, "log", lambda *a, **k: called.append("trace"))
+
+    def fake_stream(model, messages, **kw):
+        yield ("tool", ("web_search", {"query": "x"}))
+        yield ("tool_result", ("web_search", "resultado"))
+        yield ("token", "hola")
+        yield ("done", {"reply": "hola", "calls": [{"tool": "web_search", "args": {}, "result": "resultado"}],
+                        "usage": {"total": 4, "gen": 2, "ctx": 4}})
+
+    monkeypatch.setattr(clients, "chat_stream_with_tools", fake_stream)
+    events = list(agent.run_turn("m", [{"role": "user", "content": "hi"}], "hi", "soul",
+                                 use_memory=True, incognito=True, stream=True))
+    assert [e["type"] for e in events] == ["recall", "tool", "tool_result", "token", "done"]
+    assert events[0]["count"] == 0
+    assert called == []

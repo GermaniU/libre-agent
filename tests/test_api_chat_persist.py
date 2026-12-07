@@ -55,3 +55,41 @@ def test_desconexion_antes_de_tokens(tmp_path, monkeypatch):
     msgs = store.load_session("s")["messages"]
     assert msgs[0]["content"] == "hi"
     assert msgs[1]["content"] == "⚠️ Respuesta interrumpida."
+
+
+def test_incognito_no_persiste_y_pasa_history(tmp_path, monkeypatch):
+    monkeypatch.setattr(store, "DB", str(tmp_path / "t.db"))
+    monkeypatch.setattr(api, "StreamingResponse", lambda gen, media_type=None: gen)
+    monkeypatch.setattr(agent, "load_soul", lambda: "soul")
+    captured = {}
+
+    def fake_turn(model, history, prompt, soul, **kw):
+        captured["history"] = list(history)
+        captured["incognito"] = kw.get("incognito")
+        yield {"type": "recall", "count": 0, "facts": []}
+        yield {"type": "token", "token": "secreto"}
+        yield {"type": "done", "reply": "secreto", "calls": [], "usage": {"total": 3},
+               "meta": {}, "saved_facts": [], "error": None}
+
+    monkeypatch.setattr(agent, "run_turn", fake_turn)
+    events = [json.loads(line) for line in api.chat(api.ChatRequest(
+        session="Incógnito",
+        message="pregunta 2",
+        model="m",
+        incognito=True,
+        history=[{"role": "user", "content": "pregunta 1"}, {"role": "assistant", "content": "resp 1"}],
+    ))]
+    assert events[-1]["reply"] == "secreto"
+    assert captured["incognito"] is True
+    assert len(captured["history"]) == 3
+    assert captured["history"][-1]["content"] == "pregunta 2"
+    assert store.load_session("Incógnito") is None
+
+
+def test_delete_all_sessions_endpoint(tmp_path, monkeypatch):
+    monkeypatch.setattr(store, "DB", str(tmp_path / "t.db"))
+    store.save_session("Chat 1", {"messages": [], "channel": "web"})
+    store.save_session("Telegram", {"messages": [], "channel": "telegram"})
+    res = api.delete_all_sessions("web")
+    assert res == {"ok": True, "deleted": 1}
+    assert list(store.load_sessions().keys()) == ["Telegram"]

@@ -218,25 +218,42 @@ def _in_workspace(path):
     return full, None
 
 
+def ensure_workspace():
+    """Ensure WORKSPACE_DIR exists on disk; returns (realpath, None) or (None, error)."""
+    import os
+    root = os.path.realpath(config.WORKSPACE_DIR)
+    try:
+        os.makedirs(root, exist_ok=True)
+        return root, None
+    except OSError as e:
+        return None, f"Error: no se pudo preparar el workspace ({config.WORKSPACE_DIR}): {e}"
+
+
 def make_dir(path):
-    """Create a folder (and its parents) inside the workspace (C:\\Sites)."""
+    """Create a folder (and its parents) inside WORKSPACE_DIR."""
     import os
     full, err = _in_workspace(path)
     if err:
         return err
-    os.makedirs(full, exist_ok=True)
+    try:
+        os.makedirs(full, exist_ok=True)
+    except OSError as e:
+        return f"Error creando carpeta {path}: {e}"
     return f"Carpeta lista: {full}"
 
 
 def write_file(path, content):
-    """Write a text file inside the workspace, creating parent folders if missing."""
+    """Write a text file inside WORKSPACE_DIR, creating parent folders if missing."""
     import os
     full, err = _in_workspace(path)
     if err:
         return err
-    os.makedirs(os.path.dirname(full), exist_ok=True)
-    with open(full, "w", encoding="utf-8") as f:
-        f.write(content)
+    try:
+        os.makedirs(os.path.dirname(full), exist_ok=True)
+        with open(full, "w", encoding="utf-8") as f:
+            f.write(content)
+    except OSError as e:
+        return f"Error escribiendo {path}: {e}"
     return f"Archivo escrito ({len(content)} chars): {full}"
 
 
@@ -246,6 +263,10 @@ def list_dir(path="."):
     full, err = _in_workspace(path)
     if err:
         return err
+    if (path or ".") in ("", ".") and not os.path.exists(full):
+        _, werr = ensure_workspace()
+        if werr:
+            return werr
     if not os.path.isdir(full):
         return f"No es una carpeta: {full}"
     entries = sorted(os.listdir(full))
@@ -340,6 +361,9 @@ def run_cmd(command, timeout=60):
     if _BLOCKED_CMD.search(cmd):
         return ("BLOQUEADO: el comando coincide con un patrón destructivo y no se ejecuta. "
                 "Si es legítimo, reformúlalo o córrelo tú a mano.")
+    _, err = ensure_workspace()
+    if err:
+        return err
     try:
         r = subprocess.run(cmd, shell=True, cwd=config.WORKSPACE_DIR,
                            capture_output=True, text=True, timeout=int(timeout))
@@ -354,10 +378,18 @@ def run_cmd(command, timeout=60):
     return f"[exit {r.returncode}] (cwd={config.WORKSPACE_DIR})\n{out[:4000]}"
 
 
+def get_current_datetime():
+    """Return the current local date, time, and timezone."""
+    from datetime import datetime
+
+    return datetime.now().astimezone().isoformat(timespec="seconds")
+
+
 # ---------------------------------------------------------------- specs
 # Tool schemas: shapes live here (code), human descriptions live in prompts/tools.es.json.
 # Each entry: (name, {param: type}, [required params]).
 _TOOL_SCHEMAS = [
+    ("get_current_datetime", {}, []),
     ("web_search", {"query": "string", "max_results": "integer"}, ["query"]),
     ("web_fetch", {"url": "string", "max_chars": "integer"}, ["url"]),
     ("vault_pull", {}, []),
@@ -401,7 +433,28 @@ def _build_specs():
 
 SPECS = _build_specs()
 
+TOOL_GROUPS = {
+    "web": {"web_search", "web_fetch", "get_current_datetime"},
+    "vault": {"vault_pull", "vault_recent", "vault_read", "vault_list_dir", "vault_search"},
+    "html": {"write_html"},
+    "workspace": {"make_dir", "write_file", "read_file", "edit_file", "list_dir", "run_cmd"},
+    "skills": {"use_skill"},
+}
+
+
+def specs_for(groups=None):
+    """Return tool specs filtered by group names, or all ``SPECS`` when ``groups`` is None."""
+    if groups is None:
+        return SPECS
+    allowed = set()
+    for g in groups:
+        allowed.update(TOOL_GROUPS.get(g, ()))
+    if not allowed:
+        return []
+    return [s for s in SPECS if s["function"]["name"] in allowed]
+
 _IMPLS = {"web_search": web_search, "web_fetch": web_fetch,
+          "get_current_datetime": get_current_datetime,
           "vault_search": vault_search, "write_html": write_html,
           "vault_pull": vault_pull, "vault_recent": vault_recent, "vault_read": vault_read,
           "vault_list_dir": vault_list_dir,

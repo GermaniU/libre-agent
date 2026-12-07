@@ -77,6 +77,38 @@ def delete_session(name):
         log.warning("could not delete session %r", name, exc_info=True)
 
 
+def delete_all_sessions(channel=None):
+    """Deletes all saved sessions, or only those matching ``channel`` ('web' / 'telegram').
+
+    Returns the number of deleted sessions. Missing/unknown channel defaults to 'web',
+    matching the SPA's grouping rule.
+    """
+    try:
+        with _lock, _conn() as c:
+            if not channel or channel == "all":
+                cur = c.execute("DELETE FROM sessions")
+                c.commit()
+                return cur.rowcount or 0
+            rows = c.execute("SELECT name, data FROM sessions").fetchall()
+            targets = []
+            for name, raw in rows:
+                try:
+                    ch = json.loads(raw).get("channel")
+                except Exception:
+                    ch = None
+                norm = "telegram" if ch == "telegram" else "web"
+                if norm == channel:
+                    targets.append(name)
+            if targets:
+                placeholders = ",".join("?" for _ in targets)
+                c.execute(f"DELETE FROM sessions WHERE name IN ({placeholders})", targets)
+                c.commit()
+            return len(targets)
+    except Exception:
+        log.warning("could not delete sessions (channel=%r)", channel, exc_info=True)
+        return 0
+
+
 def rename_session(old, new):
     """Returns False if the target name already exists or the update fails (won't overwrite sessions)."""
     try:

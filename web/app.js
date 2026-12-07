@@ -23,15 +23,22 @@ const state = {
     web: JSON.parse(localStorage.getItem('la-cap-web') ?? 'true'),
     vault: JSON.parse(localStorage.getItem('la-cap-vault') ?? 'true'),
     html: JSON.parse(localStorage.getItem('la-cap-html') ?? 'false'),
+    workspace: JSON.parse(localStorage.getItem('la-cap-workspace') ?? 'true'),
     thinking: JSON.parse(localStorage.getItem('la-cap-thinking') ?? 'false'),
     memoria: JSON.parse(localStorage.getItem('la-cap-memoria') ?? 'true'),
   },
   temp: parseFloat(localStorage.getItem('la-temp') ?? '0.4'),
   topP: parseFloat(localStorage.getItem('la-topp') ?? '0.9'),
   maxTok: parseInt(localStorage.getItem('la-maxtok') ?? '8192', 10),
-  ctx: localStorage.getItem('la-ctx') ?? '8k',
+  ctx: localStorage.getItem('la-ctx') ?? 'auto',
+  modelCtxLimit: null,
+  searchQuery: '',
+  modal: null,
+  toast: null,
+  traces: null,
+  tracesOpen: false,
   sysPrompt: '',
-  cfg: { ollamaUrl: '', vaultDir: '', tgToken: '', tgChats: '' },
+  cfg: { ollamaUrl: '', vaultDir: '', workspaceDir: '', tgToken: '', tgChats: '' },
   mcpServers: [],
   selectedMcps: JSON.parse(localStorage.getItem('la-mcps2') ?? '[]'),
   metaShow: JSON.parse(localStorage.getItem('la-meta') ?? 'true'),
@@ -65,6 +72,7 @@ function savePrefs() {
   localStorage.setItem('la-cap-web', state.caps.web);
   localStorage.setItem('la-cap-vault', state.caps.vault);
   localStorage.setItem('la-cap-html', state.caps.html);
+  localStorage.setItem('la-cap-workspace', state.caps.workspace);
   localStorage.setItem('la-cap-thinking', state.caps.thinking);
   localStorage.setItem('la-cap-memoria', state.caps.memoria);
   localStorage.setItem('la-temp', state.temp);
@@ -119,6 +127,13 @@ async function deleteSession(name) {
   await fetch(`/api/sessions/${encodeURIComponent(name)}`, { method: 'DELETE' });
 }
 
+async function deleteAllSessionsApi(channel) {
+  const qs = channel ? `?channel=${encodeURIComponent(channel)}` : '';
+  const r = await fetch(`/api/sessions${qs}`, { method: 'DELETE' });
+  if (!r.ok) throw new Error(`${r.status}: ${await r.text()}`);
+  return r.json();
+}
+
 async function renameSession(oldName, newName) {
   await apiPost(`/api/sessions/${encodeURIComponent(oldName)}/rename`, { new: newName });
 }
@@ -157,7 +172,7 @@ function mdToHtml(src) {
       i++;
       const codeText = code.join('\n');
       const copyId = 'code-' + Math.random().toString(36).slice(2, 8);
-      out.push(`<div class="code-block"><div class="code-header"><span class="code-lang">${lang || 'text'} · ${codeText.length} chars</span><button class="code-copy" data-copy="${esc(codeText)}" id="${copyId}"><svg class="svg-icon" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="11" height="11" rx="2"></rect><path d="M5 15V5a2 2 0 0 1 2-2h10"></path></svg> Copiar</button></div><pre><code>${esc(codeText)}</code></pre></div>`);
+      out.push(`<div class="code-block"><div class="code-header"><span class="code-lang">${lang || 'text'} · ${codeText.length} chars</span><button class="code-copy" data-action="copyCode" data-copy="${esc(codeText)}" id="${copyId}"><svg class="svg-icon" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="11" height="11" rx="2"></rect><path d="M5 15V5a2 2 0 0 1 2-2h10"></path></svg> Copiar</button></div><pre><code>${esc(codeText)}</code></pre></div>`);
       continue;
     }
     // table
@@ -234,10 +249,12 @@ function render() {
     <main style="flex:1;display:flex;flex-direction:column;min-width:0">
       ${renderHeader(act)}
       ${renderChat(act)}
-      ${renderComposer()}
+      ${renderComposer(act)}
     </main>
     ${state.advOpen ? renderAdvanced() : ''}
     ${state.cfgOpen ? renderConfig() : ''}
+    ${state.modal ? renderModal() : ''}
+    ${state.toast ? `<div class="toast" role="status">${esc(state.toast)}</div>` : ''}
   `;
   focusComposer();
   scrollToBottom();
@@ -267,25 +284,35 @@ function typesetMath() {
 function renderSidebar() {
   // most-recently-used first (like ChatGPT/Claude): new/active chats bubble to the top,
   // and the list stays stable instead of looking scrambled by number
-  const sessions = Object.entries(state.sessions).sort((a, b) => (b[1].updated || 0) - (a[1].updated || 0));
+  const q = state.searchQuery.trim().toLowerCase();
+  const allSessions = Object.entries(state.sessions).sort((a, b) => (b[1].updated || 0) - (a[1].updated || 0));
+  const sessions = q
+    ? allSessions.filter(([name, sess]) =>
+        name.toLowerCase().includes(q) || lastMsgPreview(sess).toLowerCase().includes(q))
+    : allSessions;
   const activeId = state.activeId;
   const status = modelStatus();
+  const hasSavedChats = allSessions.some(([, s]) => !s.incognito);
 
   if (state.collapsedSb) {
     return `
     <aside data-screen-label="Sidebar colapsado" style="width:60px;min-width:60px;background:var(--bg1);border-right:1px solid var(--bd);display:flex;flex-direction:column;align-items:center;padding:14px 0 12px;gap:4px">
-      <button data-action="toggleCollapse" aria-label="Expandir sidebar" title="Expandir" style="width:32px;height:32px;border-radius:9px;background:var(--ac);border:none;cursor:pointer;display:flex;align-items:center;justify-content:center;margin-bottom:6px">
+      <button class="icon-btn" data-action="toggleCollapse" aria-label="Expandir sidebar" title="Expandir" style="width:32px;height:32px;border-radius:9px;background:var(--ac);border:none;cursor:pointer;display:flex;align-items:center;justify-content:center;margin-bottom:6px">
         <svg class="svg-icon" width="17" height="17" viewBox="0 0 24 24" fill="#fff"><path d="M12 2l2.4 7.6L22 12l-7.6 2.4L12 22l-2.4-7.6L2 12l7.6-2.4z"></path></svg>
       </button>
-      <button data-action="newChat" aria-label="Nuevo chat" title="Nuevo chat" style="width:36px;height:36px;border:1px solid var(--bd);border-radius:10px;background:transparent;color:var(--tx2);cursor:pointer;display:flex;align-items:center;justify-content:center;margin-bottom:6px">
+      <button class="icon-btn" data-action="newChat" aria-label="Nuevo chat" title="Nuevo chat" style="width:36px;height:36px;border:1px solid var(--bd);border-radius:10px;background:transparent;color:var(--tx2);cursor:pointer;display:flex;align-items:center;justify-content:center">
         <svg class="svg-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 5v14M5 12h14"></path></svg>
       </button>
-      ${sessions.map(([name, sess]) => {
+      <button class="icon-btn" data-action="newIncognito" aria-label="Chat incógnito" title="Nuevo chat incógnito" style="width:36px;height:36px;border:1px solid var(--bd);border-radius:10px;background:transparent;color:var(--inc);cursor:pointer;display:flex;align-items:center;justify-content:center;margin-bottom:6px">
+        <svg class="svg-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19M1 1l22 22"></path></svg>
+      </button>
+      ${allSessions.map(([name, sess]) => {
         const active = name === activeId;
-        return `<button data-action="selectSpace" data-id="${esc(name)}" title="${esc(name)}" aria-label="${esc(name)}" style="width:36px;height:36px;border-radius:10px;border:1px solid ${active ? 'var(--ac)' : 'var(--bd)'};background:${active ? 'var(--bg3)' : 'transparent'};color:${active ? 'var(--tx)' : 'var(--tx2)'};font-family:inherit;font-size:13px;font-weight:600;cursor:pointer">${esc(name.trim().charAt(0).toUpperCase())}</button>`;
+        const borderCol = active ? (sess.incognito ? 'var(--inc)' : 'var(--ac)') : 'var(--bd)';
+        return `<button data-action="selectSpace" data-id="${esc(name)}" title="${esc(name)}" aria-label="${esc(name)}" style="width:36px;height:36px;border-radius:10px;border:1px solid ${borderCol};background:${active ? 'var(--bg3)' : 'transparent'};color:${sess.incognito ? 'var(--inc)' : (active ? 'var(--tx)' : 'var(--tx2)')};font-family:inherit;font-size:13px;font-weight:600;cursor:pointer">${sess.incognito ? '🕶' : esc(name.trim().charAt(0).toUpperCase())}</button>`;
       }).join('')}
       <div style="flex:1"></div>
-      <button data-action="openCfg" aria-label="Configuración" title="Configuración" style="width:32px;height:32px;border:none;background:transparent;color:var(--tx3);border-radius:8px;cursor:pointer;display:flex;align-items:center;justify-content:center;margin-bottom:4px">
+      <button class="icon-btn" data-action="openCfg" aria-label="Configuración" title="Configuración" style="width:32px;height:32px;border:none;background:transparent;color:var(--tx3);border-radius:8px;cursor:pointer;display:flex;align-items:center;justify-content:center;margin-bottom:4px">
         <svg class="svg-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"></circle><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1a2 2 0 1 1-2.9 2.9l-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.2a1.7 1.7 0 0 0-1-1.5 1.7 1.7 0 0 0-1.9.3l-.1.1a2 2 0 1 1-2.9-2.9l.1-.1a1.7 1.7 0 0 0 .3-1.9 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.2a1.7 1.7 0 0 0 1.5-1 1.7 1.7 0 0 0-.3-1.9l-.1-.1a2 2 0 1 1 2.9-2.9l.1.1a1.7 1.7 0 0 0 1.9.3h.1a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.2a1.7 1.7 0 0 0 1 1.5h.1a1.7 1.7 0 0 0 1.9-.3l.1-.1a2 2 0 1 1 2.9 2.9l-.1.1a1.7 1.7 0 0 0-.3 1.9v.1a1.7 1.7 0 0 0 1.5 1h.2a2 2 0 1 1 0 4h-.2a1.7 1.7 0 0 0-1.5 1z"></path></svg>
       </button>
       <span title="${esc(status.text)}" style="width:8px;height:8px;border-radius:50%;background:${status.dot}"></span>
@@ -302,45 +329,53 @@ function renderSidebar() {
         <div style="font-weight:600;font-size:15px;letter-spacing:-.01em">LocalAgent</div>
         <div style="font-size:11px;color:var(--tx3)">100% local · sin nube</div>
       </div>
-      <button data-action="toggleCollapse" aria-label="Colapsar sidebar" title="Colapsar" style="width:28px;height:28px;border:none;background:transparent;color:var(--tx3);border-radius:7px;cursor:pointer;display:flex;align-items:center;justify-content:center">
+      <button class="icon-btn" data-action="toggleCollapse" aria-label="Colapsar sidebar" title="Colapsar" style="width:28px;height:28px;border:none;background:transparent;color:var(--tx3);border-radius:7px;cursor:pointer;display:flex;align-items:center;justify-content:center">
         <svg class="svg-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 6l-6 6 6 6"></path></svg>
       </button>
     </div>
-    <div style="padding:6px 12px 10px;display:flex;gap:8px">
-      <button data-action="newChat" style="flex:1;display:flex;align-items:center;justify-content:center;gap:7px;height:36px;border:none;border-radius:10px;background:var(--ac);color:#fff;font-family:inherit;font-size:13.5px;font-weight:600;cursor:pointer">
+    <div style="padding:6px 12px 8px;display:flex;gap:6px">
+      <button data-action="newChat" style="flex:1;display:flex;align-items:center;justify-content:center;gap:6px;height:35px;border:none;border-radius:10px;background:var(--ac);color:#fff;font-family:inherit;font-size:13px;font-weight:600;cursor:pointer">
         <svg class="svg-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 5v14M5 12h14"></path></svg>
         Nuevo chat
       </button>
-      <button data-action="deleteSpace" data-id="${esc(state.activeId || '')}" ${state.activeId ? '' : 'disabled'} aria-label="Borrar esta conversación" title="Borrar esta conversación" style="width:36px;height:36px;border:1px solid var(--bd);border-radius:10px;background:transparent;color:var(--tx3);cursor:${state.activeId ? 'pointer' : 'default'};opacity:${state.activeId ? '1' : '.5'};display:flex;align-items:center;justify-content:center">
+      <button class="icon-btn" data-action="newIncognito" aria-label="Nuevo chat incógnito" title="Modo incógnito (no guarda historial, memoria ni trazas)" style="width:35px;height:35px;border:1px solid var(--bd);border-radius:10px;background:transparent;color:var(--inc);cursor:pointer;display:flex;align-items:center;justify-content:center;flex:none">
+        <svg class="svg-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19M1 1l22 22"></path></svg>
+      </button>
+      <button class="icon-btn" data-action="confirmDeleteAll" ${hasSavedChats ? '' : 'disabled'} aria-label="Borrar todos los chats" title="Borrar todos los chats…" style="width:35px;height:35px;border:1px solid var(--bd);border-radius:10px;background:transparent;color:var(--tx3);cursor:${hasSavedChats ? 'pointer' : 'default'};opacity:${hasSavedChats ? '1' : '.45'};display:flex;align-items:center;justify-content:center;flex:none">
         <svg class="svg-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14M10 10v6M14 10v6"></path></svg>
       </button>
     </div>
+    ${allSessions.length > 3 || state.searchQuery ? `
+      <div style="padding:0 12px 8px;position:relative">
+        <input id="sb-search" data-input="search" value="${esc(state.searchQuery)}" placeholder="Filtrar chats… (⌘K)" aria-label="Filtrar chats" style="width:100%;height:30px;border:1px solid var(--bd);border-radius:8px;background:var(--bg2);color:var(--tx);font-size:12px;padding:0 ${state.searchQuery ? '26px' : '10px'} 0 10px">
+        ${state.searchQuery ? `<button data-action="clearSearch" aria-label="Limpiar filtro" style="position:absolute;right:16px;top:4px;width:22px;height:22px;border:none;background:transparent;color:var(--tx3);cursor:pointer;font-size:12px">✕</button>` : ''}
+      </div>
+    ` : ''}
     <nav aria-label="Espacios" style="flex:1;overflow-y:auto;padding:2px 0 8px;display:flex;flex-direction:column;gap:1px">
-      ${renderSpaceGroups(sessions, activeId)}
+      ${sessions.length ? renderSpaceGroups(sessions, activeId) : `<div style="padding:18px 16px;font-size:12px;color:var(--tx3);text-align:center">Sin coincidencias para "${esc(state.searchQuery)}"</div>`}
     </nav>
     <div style="border-top:1px solid var(--bd);padding:10px 14px;display:flex;align-items:center;gap:8px;font-size:11.5px;color:var(--tx3)">
       <span style="width:7px;height:7px;border-radius:50%;background:${status.dot};flex:none"></span>
       <span style="flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(status.text)}</span>
-      <button data-action="openCfg" aria-label="Configuración" title="Configuración" style="width:26px;height:26px;flex:none;border:none;background:transparent;color:var(--tx3);border-radius:7px;cursor:pointer;display:flex;align-items:center;justify-content:center">
+      <button class="icon-btn" data-action="openCfg" aria-label="Configuración" title="Configuración" style="width:26px;height:26px;flex:none;border:none;background:transparent;color:var(--tx3);border-radius:7px;cursor:pointer;display:flex;align-items:center;justify-content:center">
         <svg class="svg-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"></circle><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1a2 2 0 1 1-2.9 2.9l-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.2a1.7 1.7 0 0 0-1-1.5 1.7 1.7 0 0 0-1.9.3l-.1.1a2 2 0 1 1-2.9-2.9l.1-.1a1.7 1.7 0 0 0 .3-1.9 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.2a1.7 1.7 0 0 0 1.5-1 1.7 1.7 0 0 0-.3-1.9l-.1-.1a2 2 0 1 1 2.9-2.9l.1.1a1.7 1.7 0 0 0 1.9.3h.1a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.2a1.7 1.7 0 0 0 1 1.5h.1a1.7 1.7 0 0 0 1.9-.3l.1-.1a2 2 0 1 1 2.9 2.9l-.1.1a1.7 1.7 0 0 0-.3 1.9v.1a1.7 1.7 0 0 0 1.5 1h.2a2 2 0 1 1 0 4h-.2a1.7 1.7 0 0 0-1.5 1z"></path></svg>
       </button>
     </div>
   </aside>`;
 }
 
-// Sessions grouped by origin channel: Web chats and Telegram chats live in the same
-// SQLite store now, tagged with `channel`. Missing/unknown channel defaults to 'web'
-// (all legacy sessions predate the tag). Empty groups are not rendered.
+// Sessions grouped by origin channel: Incognito (ephemeral), Web chats and Telegram chats.
 const CHANNEL_META = {
+  incognito: { label: 'Incógnito (efímero)', icon: '🕶️' },
   web: { label: 'Web', icon: '💬' },
   telegram: { label: 'Telegram', icon: '✈️' },
 };
-const CHANNEL_ORDER = ['web', 'telegram'];
+const CHANNEL_ORDER = ['incognito', 'web', 'telegram'];
 
 function renderSpaceGroups(sessions, activeId) {
   const groups = {};
   for (const [name, sess] of sessions) {
-    const ch = sess.channel === 'telegram' ? 'telegram' : 'web';
+    const ch = sess.incognito ? 'incognito' : (sess.channel === 'telegram' ? 'telegram' : 'web');
     (groups[ch] = groups[ch] || []).push([name, sess]);
   }
   const channels = CHANNEL_ORDER.filter(ch => groups[ch]?.length);
@@ -351,7 +386,7 @@ function renderSpaceGroups(sessions, activeId) {
     const meta = CHANNEL_META[ch] || { label: ch, icon: '•' };
     const rows = groups[ch].map(([name, sess]) => renderSpaceRow(name, sess, name === activeId)).join('');
     return `
-      <div style="padding:10px 20px 4px;font-size:11px;font-weight:600;letter-spacing:.08em;text-transform:uppercase;color:var(--tx3);display:flex;align-items:center;gap:6px">
+      <div style="padding:10px 20px 4px;font-size:11px;font-weight:600;letter-spacing:.08em;text-transform:uppercase;color:${ch === 'incognito' ? 'var(--inc)' : 'var(--tx3)'};display:flex;align-items:center;gap:6px">
         <span aria-hidden="true">${meta.icon}</span><span>${esc(meta.label)}</span>
         <span style="opacity:.55;font-weight:500">${groups[ch].length}</span>
       </div>
@@ -368,24 +403,30 @@ function renderSpaceRow(name, sess, active) {
     ${renaming ? `
       <input data-input="rename" data-id="${esc(name)}" value="${esc(state.renameVal)}" aria-label="Renombrar espacio" style="width:100%;height:38px;border:1px solid var(--ac);border-radius:10px;background:var(--bg2);color:var(--tx);font-family:inherit;font-size:13.5px;padding:0 10px">
     ` : `
-      <div role="button" tabindex="0" data-action="selectSpace" data-id="${esc(name)}" style="display:flex;align-items:center;gap:8px;padding:7px 8px 7px 10px;border-radius:10px;cursor:pointer;background:${active ? 'var(--bg3)' : 'transparent'};transition:background .12s">
+      <div class="sb-row${active ? ' active' : ''}" role="button" tabindex="0" data-action="selectSpace" data-id="${esc(name)}" style="display:flex;align-items:center;gap:8px;padding:7px 8px 7px 10px;border-radius:10px;cursor:pointer;background:${active ? 'var(--bg3)' : 'transparent'};transition:background .12s">
         <div style="flex:1;min-width:0">
-          <div style="font-size:13.5px;font-weight:500;color:${active ? 'var(--tx)' : 'var(--tx2)'};white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(name)}</div>
+          <div style="font-size:13.5px;font-weight:500;color:${sess.incognito ? 'var(--inc)' : (active ? 'var(--tx)' : 'var(--tx2)')};white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(name)}</div>
           <div style="font-size:11.5px;color:var(--tx3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:1px">${esc(sub)}</div>
         </div>
         <span style="font-size:10.5px;color:var(--tx3);flex:none">${esc(formatTime(sess.updated))}</span>
-        <button data-action="openMenu" data-id="${esc(name)}" aria-label="Opciones del espacio" style="width:24px;height:24px;flex:none;border:none;background:transparent;color:var(--tx3);border-radius:6px;cursor:pointer;display:flex;align-items:center;justify-content:center">
+        <button class="sb-row-menu icon-btn" data-action="openMenu" data-id="${esc(name)}" aria-label="Opciones del espacio" style="width:24px;height:24px;flex:none;border:none;background:transparent;color:var(--tx3);border-radius:6px;cursor:pointer;display:flex;align-items:center;justify-content:center">
           <svg class="svg-icon" width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="1.6"></circle><circle cx="12" cy="12" r="1.6"></circle><circle cx="19" cy="12" r="1.6"></circle></svg>
         </button>
       </div>
     `}
     ${menuOpen ? `
-      <div role="menu" style="position:absolute;right:4px;top:40px;z-index:40;background:var(--bg2);border:1px solid var(--bd);border-radius:10px;box-shadow:var(--shadow);padding:4px;min-width:150px;animation:lcIn .12s ease">
-        <button role="menuitem" data-action="startRename" data-id="${esc(name)}" style="display:flex;align-items:center;gap:8px;width:100%;border:none;background:transparent;color:var(--tx);font-family:inherit;font-size:13px;padding:7px 10px;border-radius:7px;cursor:pointer;text-align:left">
-          <svg class="svg-icon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M17 3l4 4L8 20l-5 1 1-5zM15 5l4 4"></path></svg>
-          Renombrar
-        </button>
-        <button role="menuitem" data-action="deleteSpace" data-id="${esc(name)}" style="display:flex;align-items:center;gap:8px;width:100%;border:none;background:transparent;color:var(--err);font-family:inherit;font-size:13px;padding:7px 10px;border-radius:7px;cursor:pointer;text-align:left">
+      <div role="menu" style="position:absolute;right:4px;top:40px;z-index:40;background:var(--bg2);border:1px solid var(--bd);border-radius:10px;box-shadow:var(--shadow);padding:4px;min-width:165px;animation:lcIn .12s ease">
+        ${sess.incognito ? `
+          <button class="menu-item" role="menuitem" data-action="saveIncognito" data-id="${esc(name)}" style="display:flex;align-items:center;gap:8px;width:100%;border:none;background:transparent;color:var(--tx);font-family:inherit;font-size:13px;padding:7px 10px;border-radius:7px;cursor:pointer;text-align:left">
+            Guardar en historial
+          </button>
+        ` : `
+          <button class="menu-item" role="menuitem" data-action="startRename" data-id="${esc(name)}" style="display:flex;align-items:center;gap:8px;width:100%;border:none;background:transparent;color:var(--tx);font-family:inherit;font-size:13px;padding:7px 10px;border-radius:7px;cursor:pointer;text-align:left">
+            <svg class="svg-icon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M17 3l4 4L8 20l-5 1 1-5zM15 5l4 4"></path></svg>
+            Renombrar
+          </button>
+        `}
+        <button class="menu-item" role="menuitem" data-action="deleteSpace" data-id="${esc(name)}" style="display:flex;align-items:center;gap:8px;width:100%;border:none;background:transparent;color:var(--err);font-family:inherit;font-size:13px;padding:7px 10px;border-radius:7px;cursor:pointer;text-align:left">
           <svg class="svg-icon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14"></path></svg>
           Borrar
         </button>
@@ -408,7 +449,7 @@ function modelStatus() {
     return { dot: 'var(--err)', text: fallback };
   }
   const dot = model.fits ? 'var(--ok)' : 'var(--cn)';
-  const toolsOn = ['web', 'vault', 'html'].filter(k => state.caps[k]).length;
+  const toolsOn = ['web', 'vault', 'html', 'workspace'].filter(k => state.caps[k]).length;
   const mcpsOn = state.selectedMcps.length;
   return {
     dot,
@@ -425,12 +466,18 @@ function renderHeader(act) {
   const cur = model || { name: '...', tag: '', fits: true };
   const curDot = cur.fits ? 'var(--ok)' : 'var(--cn)';
   const ctxColor = ctxRatio > 0.85 ? 'var(--err)' : ctxRatio > 0.6 ? 'var(--cn)' : 'var(--ac)';
+  const isIncog = !!act.incognito;
+  const hasMsgs = (act.messages || []).length > 0;
   const themeIcon = state.theme === 'dark'
     ? 'M12 3v2M12 19v2M4.2 4.2l1.4 1.4M18.4 18.4l1.4 1.4M3 12h2M19 12h2M4.2 19.8l1.4-1.4M18.4 5.6l1.4-1.4M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8'
     : 'M21 12.8A9 9 0 1 1 11.2 3 7 7 0 0 0 21 12.8';
   return `
-  <header data-screen-label="Header" style="height:52px;flex:none;display:flex;align-items:center;gap:10px;padding:0 16px;border-bottom:1px solid var(--bd);background:var(--bg0)">
-    <h1 style="margin:0;font-size:14.5px;font-weight:600;letter-spacing:-.01em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:280px">${esc(activeName)}</h1>
+  <header data-screen-label="Header" style="height:52px;flex:none;display:flex;align-items:center;gap:10px;padding:0 16px;border-bottom:1px solid ${isIncog ? 'var(--inc)' : 'var(--bd)'};background:var(--bg0)">
+    <h1 style="margin:0;font-size:14.5px;font-weight:600;letter-spacing:-.01em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:240px;color:${isIncog ? 'var(--inc)' : 'var(--tx)'}">${isIncog ? '🕶️ ' : ''}${esc(activeName)}</h1>
+    ${isIncog ? `
+      <span title="Este chat no se guarda en la base de datos, memoria ni trazas" style="font-size:11px;font-weight:600;padding:3px 8px;border-radius:999px;background:var(--incbg);color:var(--inc);border:1px solid var(--inc)">Incógnito</span>
+      ${hasMsgs ? `<button data-action="saveIncognito" data-id="${esc(state.activeId)}" title="Guardar esta conversación en el historial" style="height:26px;padding:0 9px;border:1px solid var(--bd);border-radius:7px;background:transparent;color:var(--tx2);font-size:11.5px;font-weight:500;cursor:pointer">Guardar chat</button>` : ''}
+    ` : ''}
     <div style="position:relative">
       <button data-action="toggleModelMenu" aria-haspopup="listbox" aria-expanded="${state.modelMenu}" style="display:flex;align-items:center;gap:7px;height:30px;padding:0 10px;border:1px solid var(--bd);border-radius:8px;background:var(--bg1);color:var(--tx2);font-family:'IBM Plex Mono',monospace;font-size:12px;cursor:pointer">
         <span style="width:7px;height:7px;border-radius:50%;background:${curDot};flex:none"></span>
@@ -445,29 +492,31 @@ function renderHeader(act) {
       <span>${ctxUsed >= 1000 ? (ctxUsed / 1000).toFixed(1) + 'k' : ctxUsed} / ${ctxMax >= 1000 ? (ctxMax / 1000).toFixed(0) + 'k' : ctxMax} ctx</span>
     </div>
     <div style="flex:1"></div>
-    <button data-action="toggleTheme" aria-label="Cambiar tema" title="Tema claro/oscuro" style="width:32px;height:32px;border:none;background:transparent;color:var(--tx3);border-radius:8px;cursor:pointer;display:flex;align-items:center;justify-content:center">
+    <button class="icon-btn" data-action="newIncognito" aria-label="Nuevo chat incógnito" title="Abrir chat incógnito" style="width:32px;height:32px;border:none;background:${isIncog ? 'var(--incbg)' : 'transparent'};color:${isIncog ? 'var(--inc)' : 'var(--tx3)'};border-radius:8px;cursor:pointer;display:flex;align-items:center;justify-content:center">
+      <svg class="svg-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19M1 1l22 22"></path></svg>
+    </button>
+    <button class="icon-btn" data-action="toggleTheme" aria-label="Cambiar tema" title="Tema claro/oscuro" style="width:32px;height:32px;border:none;background:transparent;color:var(--tx3);border-radius:8px;cursor:pointer;display:flex;align-items:center;justify-content:center">
       <svg class="svg-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="${themeIcon}"></path></svg>
     </button>
-    <button data-action="openAdv" aria-label="Parámetros avanzados" title="Avanzado" style="width:32px;height:32px;border:none;background:transparent;color:var(--tx3);border-radius:8px;cursor:pointer;display:flex;align-items:center;justify-content:center">
+    <button class="icon-btn" data-action="openAdv" aria-label="Parámetros avanzados" title="Avanzado" style="width:32px;height:32px;border:none;background:transparent;color:var(--tx3);border-radius:8px;cursor:pointer;display:flex;align-items:center;justify-content:center">
       <svg class="svg-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 8h10M18 8h2M4 16h2M10 16h10"></path><circle cx="16" cy="8" r="2.2"></circle><circle cx="8" cy="16" r="2.2"></circle></svg>
     </button>
     <button data-action="openCfgMcp" aria-label="Configurar MCPs" title="MCPs (${state.selectedMcps.length} activo${state.selectedMcps.length === 1 ? '' : 's'})" style="display:flex;align-items:center;gap:6px;height:30px;padding:0 11px;border:1px solid ${state.selectedMcps.length ? 'var(--ac)' : 'var(--bd)'};border-radius:8px;background:${state.selectedMcps.length ? 'var(--acbg)' : 'transparent'};color:${state.selectedMcps.length ? 'var(--ac)' : 'var(--tx3)'};font-family:inherit;font-size:12.5px;font-weight:500;cursor:pointer">
       <svg class="svg-icon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 7V2M15 7V2M6 7h12v5a6 6 0 0 1-12 0zM12 18v4"></path></svg>
       MCP${state.selectedMcps.length ? ` · ${state.selectedMcps.length}` : ''}
     </button>
-    <button title="Todavía sin función (quedó del diseño)" style="display:flex;align-items:center;gap:6px;height:30px;padding:0 12px;border:1px solid var(--bd);border-radius:8px;background:transparent;color:var(--tx2);font-family:inherit;font-size:12.5px;font-weight:500;cursor:pointer">
-      <svg class="svg-icon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 17V4M6 10l6-6 6 6M4 20h16"></path></svg>
-      Deploy
-    </button>
     <div style="position:relative">
-      <button data-action="toggleMore" aria-label="Más acciones" style="width:32px;height:32px;border:none;background:transparent;color:var(--tx3);border-radius:8px;cursor:pointer;display:flex;align-items:center;justify-content:center">
+      <button class="icon-btn" data-action="toggleMore" aria-label="Más acciones" style="width:32px;height:32px;border:none;background:transparent;color:var(--tx3);border-radius:8px;cursor:pointer;display:flex;align-items:center;justify-content:center">
         <svg class="svg-icon" width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><circle cx="12" cy="5" r="1.7"></circle><circle cx="12" cy="12" r="1.7"></circle><circle cx="12" cy="19" r="1.7"></circle></svg>
       </button>
       ${state.moreMenu ? `
-        <div role="menu" style="position:absolute;right:0;top:36px;z-index:50;background:var(--bg2);border:1px solid var(--bd);border-radius:10px;box-shadow:var(--shadow);padding:4px;min-width:180px;animation:lcIn .12s ease">
-          <button role="menuitem" data-action="exportMd" style="display:block;width:100%;border:none;background:transparent;color:var(--tx);font-family:inherit;font-size:13px;padding:7px 10px;border-radius:7px;cursor:pointer;text-align:left">Exportar como .md</button>
-          <button role="menuitem" data-action="exportHtml" style="display:block;width:100%;border:none;background:transparent;color:var(--tx);font-family:inherit;font-size:13px;padding:7px 10px;border-radius:7px;cursor:pointer;text-align:left">Exportar como .html</button>
-          <button role="menuitem" data-action="copyChat" style="display:block;width:100%;border:none;background:transparent;color:var(--tx);font-family:inherit;font-size:13px;padding:7px 10px;border-radius:7px;cursor:pointer;text-align:left">Copiar conversación</button>
+        <div role="menu" style="position:absolute;right:0;top:36px;z-index:50;background:var(--bg2);border:1px solid var(--bd);border-radius:10px;box-shadow:var(--shadow);padding:4px;min-width:195px;animation:lcIn .12s ease">
+          <button class="menu-item" role="menuitem" data-action="clearChat" style="display:block;width:100%;border:none;background:transparent;color:var(--tx);font-family:inherit;font-size:13px;padding:7px 10px;border-radius:7px;cursor:pointer;text-align:left">Vaciar mensajes</button>
+          <button class="menu-item" role="menuitem" data-action="exportMd" style="display:block;width:100%;border:none;background:transparent;color:var(--tx);font-family:inherit;font-size:13px;padding:7px 10px;border-radius:7px;cursor:pointer;text-align:left">Exportar como .md</button>
+          <button class="menu-item" role="menuitem" data-action="exportHtml" style="display:block;width:100%;border:none;background:transparent;color:var(--tx);font-family:inherit;font-size:13px;padding:7px 10px;border-radius:7px;cursor:pointer;text-align:left">Exportar como .html</button>
+          <button class="menu-item" role="menuitem" data-action="copyChat" style="display:block;width:100%;border:none;background:transparent;color:var(--tx);font-family:inherit;font-size:13px;padding:7px 10px;border-radius:7px;cursor:pointer;text-align:left">Copiar conversación</button>
+          <div style="height:1px;background:var(--bd);margin:4px 6px"></div>
+          <button class="menu-item" role="menuitem" data-action="confirmDeleteAll" style="display:block;width:100%;border:none;background:transparent;color:var(--err);font-family:inherit;font-size:13px;padding:7px 10px;border-radius:7px;cursor:pointer;text-align:left">Borrar todos los chats…</button>
         </div>
       ` : ''}
     </div>
@@ -475,7 +524,8 @@ function renderHeader(act) {
 }
 
 function ctxTokens(label) {
-  return { '4k': 4096, '8k': 8192, '32k': 32768 }[label] || 8192;
+  if (label === 'auto') return state.modelCtxLimit || 32768;
+  return { '4k': 4096, '8k': 8192, '16k': 16384, '32k': 32768, '64k': 65536, '128k': 131072 }[label] || 8192;
 }
 
 function renderModelMenu(curDot) {
@@ -502,6 +552,7 @@ function renderModelMenu(curDot) {
 function renderChat(act) {
   const msgs = act.messages || [];
   const empty = msgs.length === 0 && !state.sending;
+  const isIncog = !!act.incognito;
   const suggestions = [
     'Resume las notas nuevas del vault de esta semana',
     'Genera una landing HTML para el proyecto',
@@ -513,14 +564,18 @@ function renderChat(act) {
     <div style="max-width:var(--cw);margin:0 auto;padding:28px 24px 12px;display:flex;flex-direction:column;gap:24px">
       ${empty ? `
         <div data-screen-label="Empty state" style="display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:9vh 12px 4vh;animation:lcIn .25s ease">
-          <div style="width:44px;height:44px;border-radius:12px;background:var(--acbg);display:flex;align-items:center;justify-content:center;margin-bottom:16px">
-            <svg class="svg-icon" width="22" height="22" viewBox="0 0 24 24" fill="var(--ac)"><path d="M12 2l2.4 7.6L22 12l-7.6 2.4L12 22l-2.4-7.6L2 12l7.6-2.4z"></path></svg>
+          <div style="width:44px;height:44px;border-radius:12px;background:${isIncog ? 'var(--incbg)' : 'var(--acbg)'};display:flex;align-items:center;justify-content:center;margin-bottom:16px">
+            ${isIncog
+              ? `<svg class="svg-icon" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="var(--inc)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19M1 1l22 22"></path></svg>`
+              : `<svg class="svg-icon" width="22" height="22" viewBox="0 0 24 24" fill="var(--ac)"><path d="M12 2l2.4 7.6L22 12l-7.6 2.4L12 22l-2.4-7.6L2 12l7.6-2.4z"></path></svg>`}
           </div>
-          <h2 style="margin:0 0 6px;font-size:22px;font-weight:600;letter-spacing:-.02em">¿En qué trabajamos hoy?</h2>
-          <p style="margin:0 0 26px;font-size:13.5px;color:var(--tx3)">Todo corre local: ${esc(state.models.find(m => m.name === state.modelId)?.short || '...')}. Nada sale de tu máquina.</p>
+          <h2 style="margin:0 0 6px;font-size:22px;font-weight:600;letter-spacing:-.02em">${isIncog ? 'Modo incógnito' : '¿En qué trabajamos hoy?'}</h2>
+          <p style="margin:0 0 26px;font-size:13.5px;color:var(--tx3)">${isIncog
+            ? 'Este chat es efímero: no se guarda en SQLite, no lee ni escribe memoria y no genera trazas.'
+            : `Todo corre local: ${esc(state.models.find(m => m.name === state.modelId)?.short || '...')}. Nada sale de tu máquina.`}</p>
           <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;width:100%;max-width:560px">
             ${suggestions.map(t => `
-              <button data-action="suggest" data-text="${esc(t)}" style="border:1px solid var(--bd);border-radius:12px;background:var(--bg1);color:var(--tx2);font-family:inherit;font-size:13px;line-height:1.45;padding:12px 14px;text-align:left;cursor:pointer;transition:border-color .12s">${esc(t)}</button>
+              <button class="suggest-card" data-action="suggest" data-text="${esc(t)}" style="border:1px solid var(--bd);border-radius:12px;background:var(--bg1);color:var(--tx2);font-family:inherit;font-size:13px;line-height:1.45;padding:12px 14px;text-align:left;cursor:pointer;transition:border-color .12s">${esc(t)}</button>
             `).join('')}
           </div>
         </div>
@@ -568,6 +623,8 @@ function renderMessage(m, idx, sess) {
   const showThink = m.think && (m.thinkOpen || state.thinkOpen[idx] || (m.streaming && m.phase === 'think'));
   const body = mdToHtml(m.content);
   const copyId = 'copy-' + idx;
+  const isCopied = state.copiedId === idx;
+  const isLast = idx === (sess.messages || []).length - 1;
   return `
   <div style="display:flex;flex-direction:column;gap:10px;animation:lcIn .2s ease">
     <div style="display:flex;align-items:center;gap:8px">
@@ -641,34 +698,43 @@ function renderMessage(m, idx, sess) {
     ` : ''}
     <div style="display:flex;align-items:center;gap:2px;margin-top:-2px">
       ${meta && state.metaShow ? `<span style="font-size:12px;color:var(--tx3);font-family:'IBM Plex Mono',monospace;margin-right:10px">${esc(meta.secs)}s · ${esc(meta.gen)} tokens · ${esc(meta.tps)} tok/s${m.recall ? ` · 🧠 ${esc(m.recall)} recordado${m.recall > 1 ? 's' : ''}` : ''}</span>` : ''}
-      <button data-action="copyMsg" data-idx="${idx}" id="${copyId}" aria-label="Copiar mensaje" title="Copiar" style="width:28px;height:28px;border:none;background:transparent;color:var(--tx3);border-radius:7px;cursor:pointer;display:flex;align-items:center;justify-content:center">
-        <svg class="svg-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="11" height="11" rx="2"></rect><path d="M5 15V5a2 2 0 0 1 2-2h10"></path></svg>
+      <button class="icon-btn" data-action="copyMsg" data-idx="${idx}" id="${copyId}" aria-label="Copiar mensaje" title="Copiar" style="height:28px;padding:0 6px;border:none;background:transparent;color:${isCopied ? 'var(--ok)' : 'var(--tx3)'};border-radius:7px;cursor:pointer;display:flex;align-items:center;gap:4px;font-size:11.5px">
+        ${isCopied ? '✓ Copiado' : `<svg class="svg-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="11" height="11" rx="2"></rect><path d="M5 15V5a2 2 0 0 1 2-2h10"></path></svg>`}
       </button>
-      <button data-action="editMsg" data-idx="${idx}" aria-label="Editar mensaje" title="Editar" style="width:28px;height:28px;border:none;background:transparent;color:var(--tx3);border-radius:7px;cursor:pointer;display:flex;align-items:center;justify-content:center">
+      <button class="icon-btn" data-action="editMsg" data-idx="${idx}" aria-label="Editar mensaje" title="Editar prompt" style="width:28px;height:28px;border:none;background:transparent;color:var(--tx3);border-radius:7px;cursor:pointer;display:flex;align-items:center;justify-content:center">
         <svg class="svg-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M17 3l4 4L8 20l-5 1 1-5z"></path></svg>
       </button>
+      ${isLast && !m.streaming && !state.sending ? `
+        <button class="icon-btn" data-action="regenMsg" data-idx="${idx}" aria-label="Regenerar respuesta" title="Regenerar con el modelo actual" style="width:28px;height:28px;border:none;background:transparent;color:var(--tx3);border-radius:7px;cursor:pointer;display:flex;align-items:center;justify-content:center">
+          <svg class="svg-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M23 4v6h-6M1 20v-6h6"></path><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"></path></svg>
+        </button>
+      ` : ''}
     </div>
   </div>`;
 }
 
-function renderComposer() {
+function renderComposer(act) {
+  const isIncog = !!act?.incognito;
   const draftOk = state.draft.trim().length > 0;
   const capDefs = [
-    { k: 'web', label: 'Web', tip: 'El modelo puede buscar en la web y leer páginas (web_search / web_fetch)', icon: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18M3 12h18M12 3c-2.7 2.6-2.7 15.4 0 18M12 3c2.7 2.6 2.7 15.4 0 18' },
-    { k: 'vault', label: 'Vault', tip: 'Puede buscar y leer tus notas de Obsidian (vault_search)', icon: 'M6 3h13v15H8a2 2 0 0 0-2 2V3M6 20a2 2 0 0 1 2-2h11' },
-    { k: 'html', label: 'HTML', tip: 'Puede generar documentos/páginas HTML (write_html)', icon: 'M8 8l-4 4 4 4M16 8l4 4-4 4M14 5l-4 14' },
+    { k: 'web', label: 'Web', tip: 'Buscar en la web y leer páginas (web_search / web_fetch)', icon: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18M3 12h18M12 3c-2.7 2.6-2.7 15.4 0 18M12 3c2.7 2.6 2.7 15.4 0 18' },
+    { k: 'vault', label: 'Vault', tip: 'Buscar y leer notas de Obsidian (vault_search)', icon: 'M6 3h13v15H8a2 2 0 0 0-2 2V3M6 20a2 2 0 0 1 2-2h11' },
+    { k: 'workspace', label: 'Files', tip: 'Leer, editar archivos y ejecutar comandos en WORKSPACE_DIR', icon: 'M3 7v10a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-6l-2-2H5a2 2 0 0 0-2 2z' },
+    { k: 'html', label: 'HTML', tip: 'Generar documentos/páginas HTML (write_html)', icon: 'M8 8l-4 4 4 4M16 8l4 4-4 4M14 5l-4 14' },
     { k: 'thinking', label: 'Thinking', tip: 'Razonamiento extendido antes de responder — solo en modelos que lo soportan; más lento', icon: 'M12 4l1.7 4.3L18 10l-4.3 1.7L12 16l-1.7-4.3L6 10l4.3-1.7L12 4M19 15l.9 2.1L22 18l-2.1.9L19 21l-.9-2.1L16 18l2.1-.9L19 15' },
-    { k: 'memoria', label: 'Memoria', tip: 'Recuerda hechos entre chats: guarda datos tuyos y los trae cuando vienen al caso', icon: 'M4 6c0-1.7 3.6-3 8-3s8 1.3 8 3-3.6 3-8 3-8-1.3-8-3M4 6v12c0 1.7 3.6 3 8 3s8-1.3 8-3V6M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3' },
+    { k: 'memoria', label: 'Memoria', tip: isIncog ? 'Desactivada en modo incógnito' : 'Recuerda hechos entre chats vía mcp-memory', icon: 'M4 6c0-1.7 3.6-3 8-3s8 1.3 8 3-3.6 3-8 3-8-1.3-8-3M4 6v12c0 1.7 3.6 3 8 3s8-1.3 8-3V6M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3' },
   ];
+  const boxBorder = state.taFocus ? (isIncog ? 'var(--inc)' : 'var(--ac)') : (isIncog ? 'rgba(159,122,234,.45)' : 'var(--bd)');
   return `
   <div data-screen-label="Compositor" style="flex:none;padding:8px 24px 10px;background:var(--bg0)">
     <div style="max-width:var(--cw);margin:0 auto">
-      <div id="composer-box" style="background:var(--bg2);border:1px solid ${state.taFocus ? 'var(--ac)' : 'var(--bd)'};border-radius:16px;padding:12px 12px 10px;transition:border-color .15s;box-shadow:0 2px 12px rgba(0,0,0,.12)">
-        <textarea data-input="draft" rows="1" placeholder="Pregunta lo que sea — el modelo decide si usa web, vault o tools…" aria-label="Mensaje" style="display:block;width:100%;border:none;background:transparent;color:var(--tx);font-family:inherit;font-size:14.5px;line-height:1.5;resize:none;min-height:24px;max-height:200px;padding:2px 4px 8px">${esc(state.draft)}</textarea>
+      <div id="composer-box" style="background:var(--bg2);border:1px solid ${boxBorder};border-radius:16px;padding:12px 12px 10px;transition:border-color .15s;box-shadow:0 2px 12px rgba(0,0,0,.12)">
+        <textarea data-input="draft" rows="1" placeholder="${isIncog ? 'Chat incógnito — nada se guardará en disco ni memoria…' : 'Pregunta lo que sea — el modelo decide si usa web, vault o tools…'}" aria-label="Mensaje" style="display:block;width:100%;border:none;background:transparent;color:var(--tx);font-family:inherit;font-size:14.5px;line-height:1.5;resize:none;min-height:24px;max-height:200px;padding:2px 4px 8px">${esc(state.draft)}</textarea>
         <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
           ${capDefs.map(c => {
-            const on = state.caps[c.k];
-            return `<button data-action="toggleCap" data-k="${c.k}" title="${c.tip}" aria-pressed="${on}" style="display:flex;align-items:center;gap:6px;height:30px;padding:0 11px;border-radius:999px;font-family:inherit;font-size:12.5px;font-weight:500;cursor:pointer;border:1px solid ${on ? 'var(--ac)' : 'var(--bd)'};color:${on ? 'var(--ac)' : 'var(--tx3)'};background:${on ? 'var(--acbg)' : 'transparent'};transition:all .12s">
+            const disabled = isIncog && c.k === 'memoria';
+            const on = !disabled && state.caps[c.k];
+            return `<button class="cap-pill" data-action="toggleCap" data-k="${c.k}" ${disabled ? 'disabled' : ''} title="${c.tip}" aria-pressed="${on}" style="display:flex;align-items:center;gap:6px;height:30px;padding:0 11px;border-radius:999px;font-family:inherit;font-size:12.5px;font-weight:500;cursor:${disabled ? 'default' : 'pointer'};opacity:${disabled ? '.45' : '1'};border:1px solid ${on ? 'var(--ac)' : 'var(--bd)'};color:${on ? 'var(--ac)' : 'var(--tx3)'};background:${on ? 'var(--acbg)' : 'transparent'};transition:all .12s">
               <svg class="svg-icon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="${c.icon}"></path></svg>
               ${c.label}
             </button>`;
@@ -676,7 +742,7 @@ function renderComposer() {
           <div style="flex:1"></div>
           <span id="composer-count" style="font-size:11px;color:var(--tx3);font-family:'IBM Plex Mono',monospace;visibility:${draftOk ? 'visible' : 'hidden'}">${state.draft.length} car.</span>
           ${!state.sending ? `
-            <button id="composer-send" data-action="send" ${draftOk && !state.compacting ? '' : 'disabled'} aria-label="Enviar mensaje" title="${state.compacting ? 'Compactando…' : 'Enviar (Enter)'}" style="width:34px;height:34px;border:none;border-radius:10px;background:${draftOk && !state.compacting ? 'var(--ac)' : 'var(--bg3)'};color:${draftOk && !state.compacting ? '#fff' : 'var(--tx3)'};cursor:${draftOk && !state.compacting ? 'pointer' : 'default'};display:flex;align-items:center;justify-content:center;transition:background .15s">
+            <button id="composer-send" data-action="send" ${draftOk && !state.compacting ? '' : 'disabled'} aria-label="Enviar mensaje" title="${state.compacting ? 'Compactando…' : 'Enviar (Enter)'}" style="width:34px;height:34px;border:none;border-radius:10px;background:${draftOk && !state.compacting ? (isIncog ? 'var(--inc)' : 'var(--ac)') : 'var(--bg3)'};color:${draftOk && !state.compacting ? '#fff' : 'var(--tx3)'};cursor:${draftOk && !state.compacting ? 'pointer' : 'default'};display:flex;align-items:center;justify-content:center;transition:background .15s">
               <svg class="svg-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M5 12l7-7 7 7"></path></svg>
             </button>
           ` : `
@@ -687,14 +753,15 @@ function renderComposer() {
         </div>
       </div>
       ${(() => {
-        const msgs = (state.sessions[state.activeId]?.messages || []).length;
-        const canCompact = msgs > 4;
+        const msgs = (act?.messages || []).length;
+        const canCompact = !isIncog && msgs > 4;
         const btn = 'display:inline-flex;align-items:center;gap:4px;height:24px;padding:0 9px;border:1px solid var(--bd);border-radius:7px;background:var(--bg1);color:var(--tx2);font-family:inherit;font-size:11.5px;font-weight:500';
         const st = modelStatus();
         return `
       <div style="display:flex;flex-wrap:wrap;align-items:center;gap:7px 12px;padding:8px 4px 0;font-size:11px;color:var(--tx3)">
         <button data-action="newChat" aria-label="Nuevo chat" title="Empezar un chat nuevo" style="${btn};cursor:pointer">＋ Nuevo</button>
-        <button data-action="compact" ${state.compacting ? 'disabled' : ''} aria-label="Compactar conversación" title="${canCompact ? 'Resumir la conversación para liberar contexto' : 'Todavía no hay suficiente conversación para compactar'}" style="${btn};cursor:${state.compacting ? 'default' : 'pointer'};opacity:${state.compacting ? '.6' : (canCompact ? '1' : '.5')}">⤺ ${state.compacting ? 'Compactando…' : 'Compactar'}</button>
+        <button data-action="newIncognito" aria-label="Nuevo chat incógnito" title="Empezar chat incógnito" style="${btn};cursor:pointer;color:var(--inc)">🕶 Incógnito</button>
+        <button data-action="compact" ${state.compacting || isIncog ? 'disabled' : ''} aria-label="Compactar conversación" title="${isIncog ? 'No disponible en modo incógnito' : (canCompact ? 'Resumir la conversación para liberar contexto' : 'Todavía no hay suficiente conversación para compactar')}" style="${btn};cursor:${state.compacting || isIncog ? 'default' : 'pointer'};opacity:${state.compacting || !canCompact ? '.5' : '1'}">⤺ ${state.compacting ? 'Compactando…' : 'Compactar'}</button>
         ${state.compactNotice ? `<span style="color:var(--ok);font-weight:500">${esc(state.compactNotice)}</span>` : ''}
         <div style="margin-left:auto;display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px">
           <span><kbd style="font-family:'IBM Plex Mono',monospace;font-size:10px;border:1px solid var(--bd);border-radius:4px;padding:1px 4px;background:var(--bg1)">Enter</kbd> envía · <kbd style="font-family:'IBM Plex Mono',monospace;font-size:10px;border:1px solid var(--bd);border-radius:4px;padding:1px 4px;background:var(--bg1)">⇧Enter</kbd> salto</span>
@@ -737,7 +804,14 @@ function renderAdvanced() {
           <label style="display:block" title="Ventana de contexto (num_ctx): cuánta conversación y resultados de tools recuerda el modelo en una sola llamada. Más contexto = más memoria pero más VRAM.">
             <span style="display:block;font-size:13px;font-weight:500;color:var(--tx2);margin-bottom:6px">Contexto</span>
             <select data-input="ctx" style="width:100%;height:36px;border:1px solid var(--bd);border-radius:9px;background:var(--bg2);color:var(--tx);font-family:'IBM Plex Mono',monospace;font-size:13px;padding:0 8px">
-              ${['4k', '8k', '32k'].map(v => `<option value="${v}" ${state.ctx === v ? 'selected' : ''}>${{ '4k': '4 096', '8k': '8 192', '32k': '32 768' }[v]}</option>`).join('')}
+              ${['auto', '4k', '8k', '16k', '32k', '64k', '128k'].map(v => {
+                const labels = {
+                  auto: `Auto (${state.modelCtxLimit ? (state.modelCtxLimit >= 1000 ? Math.round(state.modelCtxLimit / 1024) + 'k' : state.modelCtxLimit) : 'modelo'})`,
+                  '4k': '4 096', '8k': '8 192', '16k': '16 384',
+                  '32k': '32 768', '64k': '65 536', '128k': '131 072',
+                };
+                return `<option value="${v}" ${state.ctx === v ? 'selected' : ''}>${labels[v]}</option>`;
+              }).join('')}
             </select>
           </label>
         </div>
@@ -801,6 +875,10 @@ function renderCfgGeneral() {
       <span style="display:block;font-size:13px;font-weight:500;color:var(--tx2);margin-bottom:6px">Carpeta del vault (Obsidian)</span>
       <input value="${esc(state.cfg.vaultDir)}" readonly style="width:100%;height:36px;border:1px solid var(--bd);border-radius:9px;background:var(--bg2);color:var(--tx);font-family:'IBM Plex Mono',monospace;font-size:12.5px;padding:0 10px">
     </label>
+    <label style="display:block">
+      <span style="display:block;font-size:13px;font-weight:500;color:var(--tx2);margin-bottom:6px">Workspace (archivos y shell)</span>
+      <input value="${esc(state.cfg.workspaceDir)}" readonly style="width:100%;height:36px;border:1px solid var(--bd);border-radius:9px;background:var(--bg2);color:var(--tx);font-family:'IBM Plex Mono',monospace;font-size:12.5px;padding:0 10px">
+    </label>
   </div>
   <div style="display:flex;flex-direction:column;gap:12px">
     <div style="font-size:11px;font-weight:600;letter-spacing:.08em;text-transform:uppercase;color:var(--tx3)">Apariencia</div>
@@ -840,6 +918,16 @@ function renderCfgGeneral() {
       <button data-action="toggleAutoCompact" role="switch" aria-checked="${state.autoCompact}" style="width:36px;height:21px;border-radius:999px;border:none;cursor:pointer;background:${state.autoCompact ? 'var(--ac)' : 'var(--bg3)'};position:relative;transition:background .15s;flex:none">
         <span style="position:absolute;top:2.5px;left:${state.autoCompact ? '17.5px' : '2.5px'};width:16px;height:16px;border-radius:50%;background:#fff;transition:left .15s"></span>
       </button>
+    </div>
+  </div>
+  <div style="display:flex;flex-direction:column;gap:12px">
+    <div style="font-size:11px;font-weight:600;letter-spacing:.08em;text-transform:uppercase;color:var(--tx3)">Datos y privacidad</div>
+    <div style="display:flex;align-items:center;gap:10px;padding:10px 12px;border:1px solid var(--bd);border-radius:10px;background:var(--bg2)">
+      <div style="flex:1">
+        <div style="font-size:13px;font-weight:500;color:var(--tx)">Limpiar historial de chats</div>
+        <div style="font-size:11.5px;color:var(--tx3)">Borra las conversaciones guardadas en SQLite local.</div>
+      </div>
+      <button data-action="confirmDeleteAll" style="height:30px;padding:0 12px;border:1px solid var(--err);border-radius:8px;background:var(--errbg);color:var(--err);font-family:inherit;font-size:12px;font-weight:600;cursor:pointer;flex:none">Borrar todos…</button>
     </div>
   </div>`;
 }
@@ -952,13 +1040,14 @@ function renderCfgMcp() {
         Agregar servidor
       </button>
     `}
-    <div style="font-size:11px;color:var(--tx2);line-height:1.5;background:var(--acbg);border-radius:8px;padding:9px 11px">💡 Para que el modelo <strong>use</strong> estos MCPs necesita <strong>Thinking activado</strong> y un modelo de <strong>ollama con soporte de tools</strong> (o Qwen 35B vía llama.cpp). Sin eso se conectan igual, pero el modelo no los llama.</div>
+    <div style="font-size:11px;color:var(--tx2);line-height:1.5;background:var(--acbg);border-radius:8px;padding:9px 11px">💡 Los servidores activos aquí se suman al chat aunque apagues las tools locales (Web/Vault/Files/HTML). Usa un modelo con soporte de tools (Ollama o llama.cpp).</div>
   </div>`;
 }
 
 function renderCfgAgent() {
+  const traces = state.traces || [];
   return `
-  <div style="display:flex;flex-direction:column;gap:10px">
+  <div style="display:flex;flex-direction:column;gap:12px">
     <div style="font-size:12.5px;color:var(--tx3);line-height:1.5">Archivo que define la personalidad del agente. Se recarga en caliente al guardar.</div>
     <div style="border:1px solid var(--bd);border-radius:10px;background:var(--bg2);overflow:hidden">
       <div style="display:flex;align-items:center;gap:10px;padding:10px 12px">
@@ -974,6 +1063,31 @@ function renderCfgAgent() {
         <div style="display:flex;gap:8px;padding:10px 12px;border-top:1px solid var(--bd)">
           <button data-action="saveSoul" style="height:30px;padding:0 14px;border:none;border-radius:8px;background:var(--ac);color:#fff;font-family:inherit;font-size:12px;font-weight:600;cursor:pointer">Guardar</button>
           <button data-action="cancelSoul" style="height:30px;padding:0 12px;border:1px solid var(--bd);border-radius:8px;background:transparent;color:var(--tx3);font-family:inherit;font-size:12px;cursor:pointer">Cancelar</button>
+        </div>
+      ` : ''}
+    </div>
+    <div style="border:1px solid var(--bd);border-radius:10px;background:var(--bg2);overflow:hidden">
+      <div style="display:flex;align-items:center;gap:10px;padding:10px 12px">
+        <div style="flex:1;min-width:0">
+          <div style="font-size:13px;font-weight:500;font-family:'IBM Plex Mono',monospace">trace.jsonl</div>
+          <div style="font-size:11.5px;color:var(--tx3)">Últimos turnos registrados (los chats incógnito no se escriben aquí)</div>
+        </div>
+        <button data-action="toggleTraces" style="height:30px;padding:0 12px;border:1px solid var(--bd);border-radius:8px;background:transparent;color:var(--tx2);font-family:inherit;font-size:12px;font-weight:500;cursor:pointer;flex:none">${state.tracesOpen ? 'Ocultar' : 'Ver recientes'}</button>
+      </div>
+      ${state.tracesOpen ? `
+        <div style="border-top:1px solid var(--bd);max-height:220px;overflow-y:auto;padding:8px 12px;background:var(--bg1);display:flex;flex-direction:column;gap:6px">
+          ${traces.length ? traces.slice().reverse().map(t => `
+            <div style="font-size:11.5px;padding:6px 8px;border:1px solid var(--bd);border-radius:7px;background:var(--bg2)">
+              <div style="display:flex;gap:8px;font-family:'IBM Plex Mono',monospace;color:var(--tx3);font-size:10.5px">
+                <span>${esc(t.ts || '')}</span>
+                <span style="color:var(--tx2)">${esc(t.model || '')}</span>
+                <span>${esc(t.secs ?? 0)}s · ${esc(t.tps ?? 0)} tok/s</span>
+                ${t.error ? `<span style="color:var(--err)">error</span>` : ''}
+              </div>
+              <div style="color:var(--tx);margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(t.prompt || '')}</div>
+              ${(t.tools || []).length ? `<div style="color:var(--ac);font-family:'IBM Plex Mono',monospace;font-size:10.5px;margin-top:2px">🛠 ${(t.tools || []).map(x => esc(x.tool)).join(', ')}</div>` : ''}
+            </div>
+          `).join('') : '<div style="font-size:12px;color:var(--tx3)">Sin trazas registradas todavía.</div>'}
         </div>
       ` : ''}
     </div>
@@ -995,6 +1109,31 @@ function renderCfgTg() {
   </div>`;
 }
 
+function renderModal() {
+  const m = state.modal;
+  if (!m) return '';
+  return `
+  <div>
+    <div data-action="closeModal" style="position:absolute;inset:0;background:rgba(0,0,0,.5);z-index:100"></div>
+    <div role="dialog" aria-modal="true" aria-label="${esc(m.title)}" style="position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);width:420px;max-width:92vw;background:var(--bg1);border:1px solid var(--bd);border-radius:14px;z-index:110;box-shadow:var(--shadow);animation:lcInModal .15s ease;overflow:hidden">
+      <div style="padding:16px 20px 10px;font-size:15px;font-weight:600;color:var(--tx)">${esc(m.title)}</div>
+      <div style="padding:0 20px 16px;font-size:13.5px;line-height:1.55;color:var(--tx2)">
+        <p style="margin:0">${esc(m.body)}</p>
+        ${m.includeTelegramToggle ? `
+          <label style="display:flex;align-items:center;gap:8px;margin-top:12px;font-size:12.5px;color:var(--tx2);cursor:pointer">
+            <input type="checkbox" data-input="modalTg" ${m.includeTelegram ? 'checked' : ''} style="accent-color:var(--ac)">
+            Incluir también la conversación de Telegram
+          </label>
+        ` : ''}
+      </div>
+      <div style="padding:12px 20px;border-top:1px solid var(--bd);display:flex;justify-content:flex-end;gap:8px;background:var(--bg2)">
+        ${m.kind === 'confirm' ? `<button data-action="closeModal" style="height:34px;padding:0 14px;border:1px solid var(--bd);border-radius:8px;background:transparent;color:var(--tx2);font-family:inherit;font-size:13px;cursor:pointer">Cancelar</button>` : ''}
+        <button data-action="confirmModal" style="height:34px;padding:0 16px;border:none;border-radius:8px;background:${m.danger ? 'var(--err)' : 'var(--ac)'};color:#fff;font-family:inherit;font-size:13px;font-weight:600;cursor:pointer">${esc(m.confirmLabel || 'Aceptar')}</button>
+      </div>
+    </div>
+  </div>`;
+}
+
 // ----------------------------------------------------------------- events
 function attachEvents() {
   const root = $('#root');
@@ -1009,11 +1148,17 @@ function attachEvents() {
     switch (action) {
       case 'selectSpace': selectSpace(id); break;
       case 'newChat': newChat(); break;
-      case 'clearChat': clearChat(); break;
+      case 'newIncognito': newIncognito(); break;
+      case 'saveIncognito': await saveIncognito(id); break;
+      case 'clearChat': await clearChat(); break;
+      case 'clearSearch': state.searchQuery = ''; render(); break;
+      case 'confirmDeleteAll': confirmDeleteAll(); break;
+      case 'closeModal': state.modal = null; render(); break;
+      case 'confirmModal': await runModalConfirm(); break;
       case 'toggleCollapse': state.collapsedSb = !state.collapsedSb; savePrefs(); render(); break;
       case 'openCfg': state.cfgOpen = true; render(); break;
       case 'openCfgMcp': state.cfgOpen = true; state.cfgTab = 'mcp'; render(); break;
-      case 'delMcp': await delMcp(btn.dataset.name); break;
+      case 'delMcp': delMcp(btn.dataset.name); break;
       case 'openAddMcp': mcpFormReset(); state.mcpAdding = true; state.mcpEditing = null; render(); break;
       case 'editMcp': {
         const n = btn.dataset.name;
@@ -1046,14 +1191,14 @@ function attachEvents() {
         render();
         setTimeout(() => $('[data-input="rename"]')?.focus(), 0);
         break;
-      case 'deleteSpace': await deleteSpace(id); break;
+      case 'deleteSpace': deleteSpace(id); break;
       case 'toggleModelMenu':
         e.stopPropagation();
         state.modelMenu = !state.modelMenu;
         state.moreMenu = false;
         render();
         break;
-      case 'selectModel': selectModel(btn.dataset.id); break;
+      case 'selectModel': await selectModel(btn.dataset.id); break;
       case 'toggleMore':
         e.stopPropagation();
         state.moreMenu = !state.moreMenu;
@@ -1064,7 +1209,7 @@ function attachEvents() {
       case 'openAdv': state.advOpen = true; render(); break;
       case 'closeAdv': state.advOpen = false; render(); break;
       case 'resetAdv':
-        state.temp = 0.4; state.topP = 0.9; state.maxTok = 8192; state.ctx = '8k';
+        state.temp = 0.4; state.topP = 0.9; state.maxTok = 8192; state.ctx = 'auto';
         savePrefs(); render();
         break;
       case 'toggleCap':
@@ -1093,14 +1238,13 @@ function attachEvents() {
         break;
       case 'copyCode':
         await navigator.clipboard.writeText(btn.dataset.copy || '');
-        state.copiedId = btn.id;
-        setTimeout(() => { state.copiedId = null; render(); }, 1600);
-        render();
+        showToast('✓ Código copiado');
         break;
       case 'exportMd': exportChat('md'); break;
       case 'exportHtml': exportChat('html'); break;
-      case 'copyChat': copyChat(); break;
+      case 'copyChat': await copyChat(); break;
       case 'editMsg': editMessage(idx); break;
+      case 'regenMsg': await regenMessage(idx); break;
       case 'cfgTab': state.cfgTab = btn.dataset.tab; render(); break;
       case 'setTheme':
         state.theme = btn.dataset.theme;
@@ -1117,6 +1261,7 @@ function attachEvents() {
         break;
       case 'saveSoul': await saveSoul(); break;
       case 'cancelSoul': state.soulEditing = false; render(); break;
+      case 'toggleTraces': await toggleTraces(); break;
     }
   });
 
@@ -1129,6 +1274,17 @@ function attachEvents() {
       case 'draft':
         state.draft = t.value;
         updateComposer();
+        break;
+      case 'search':
+        state.searchQuery = t.value;
+        render();
+        setTimeout(() => {
+          const el = $('#sb-search');
+          if (el) { el.focus(); el.setSelectionRange(el.value.length, el.value.length); }
+        }, 0);
+        break;
+      case 'modalTg':
+        if (state.modal) state.modal.includeTelegram = t.checked;
         break;
       case 'rename': state.renameVal = t.value; break;
       case 'temp': state.temp = parseFloat(t.value); savePrefs(); render(); break;
@@ -1145,7 +1301,6 @@ function attachEvents() {
       case 'mcpEnvK': state.mcpForm.env[+t.dataset.idx].k = t.value; break;
       case 'mcpEnvV': state.mcpForm.env[+t.dataset.idx].v = t.value; break;
       case 'mcpImport': state.mcpImportText = t.value; break;
-      case 'rename': state.renameVal = t.value; break;
     }
   });
 
@@ -1168,6 +1323,24 @@ function attachEvents() {
     }
   });
 
+  document.addEventListener('keydown', (e) => {
+    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+      e.preventDefault();
+      if (state.collapsedSb) { state.collapsedSb = false; savePrefs(); }
+      render();
+      setTimeout(() => $('#sb-search')?.focus(), 0);
+      return;
+    }
+    if (e.key === 'Escape') {
+      if (state.modal) { state.modal = null; render(); }
+      else if (state.cfgOpen) { state.cfgOpen = false; state.soulEditing = false; render(); }
+      else if (state.advOpen) { state.advOpen = false; render(); }
+      else if (state.modelMenu || state.moreMenu || state.menuId) {
+        state.modelMenu = false; state.moreMenu = false; state.menuId = null; render();
+      }
+    }
+  });
+
   root.addEventListener('focusin', (e) => {
     if (e.target.dataset.input === 'draft') { state.taFocus = true; updateComposer(); }
   });
@@ -1178,9 +1351,40 @@ function attachEvents() {
 }
 
 // ----------------------------------------------------------------- actions
+let _toastTimer = null;
+function showToast(text, ms = 2400) {
+  state.toast = text;
+  clearTimeout(_toastTimer);
+  render();
+  _toastTimer = setTimeout(() => { state.toast = null; render(); }, ms);
+}
+
+function showAlertModal(title, body) {
+  state.modal = { kind: 'alert', title, body, confirmLabel: 'Entendido' };
+  render();
+}
+
+async function runModalConfirm() {
+  const m = state.modal;
+  state.modal = null;
+  render();
+  if (m && typeof m.onConfirm === 'function') {
+    await m.onConfirm(m);
+  }
+}
+
+function pruneEmptyUnselected(keepName) {
+  for (const [k, s] of Object.entries(state.sessions)) {
+    if (k !== keepName && /^Chat \d+$/.test(k) && !(s.messages || []).length && !s.incognito) {
+      delete state.sessions[k];
+    }
+  }
+}
+
 function selectSpace(name) {
   state.activeId = name;
   state.menuId = null;
+  pruneEmptyUnselected(name);
   render();
 }
 
@@ -1189,25 +1393,76 @@ async function newChat() {
   if (_newChatLock) return;
   _newChatLock = true;
   try {
+    // Reuse an already open empty Chat N if it's active
+    const cur = state.sessions[state.activeId];
+    if (cur && !cur.incognito && !(cur.messages || []).length && /^Chat \d+$/.test(state.activeId || '')) {
+      return;
+    }
     const base = 'Chat ';
     let n = 1;
     while (state.sessions[base + n]) n++;
     const name = base + n;
+    pruneEmptyUnselected(name);
     state.sessions[name] = { messages: [], tools: {}, mem: {}, tokens: 0, ctx: 0, channel: 'web', updated: Date.now() / 1000 };
     state.activeId = name;
-    await saveSession(name, state.sessions[name]);
     render();
   } finally {
-    setTimeout(() => { _newChatLock = false; }, 300);
+    setTimeout(() => { _newChatLock = false; }, 250);
   }
+}
+
+function newIncognito() {
+  const cur = state.sessions[state.activeId];
+  if (cur?.incognito && !(cur.messages || []).length) return;
+  const base = 'Incógnito';
+  let name = base;
+  let n = 2;
+  while (state.sessions[name]) name = `${base} ${n++}`;
+  pruneEmptyUnselected(name);
+  state.sessions[name] = {
+    messages: [], tools: {}, mem: {}, tokens: 0, ctx: 0,
+    channel: 'web', incognito: true, updated: Date.now() / 1000,
+  };
+  state.activeId = name;
+  state.menuId = null;
+  render();
+}
+
+async function saveIncognito(name) {
+  const sess = state.sessions[name];
+  if (!sess || !sess.incognito) return;
+  state.menuId = null;
+  const firstUser = (sess.messages || []).find(m => m.role === 'user')?.content || '';
+  let target = firstUser ? deriveTitle(firstUser) : '';
+  if (!target || state.sessions[target]) {
+    let n = 1;
+    while (state.sessions[`Chat ${n}`]) n++;
+    target = `Chat ${n}`;
+  }
+  delete state.sessions[name];
+  const savedSess = { ...sess };
+  delete savedSess.incognito;
+  savedSess.updated = Date.now() / 1000;
+  state.sessions[target] = savedSess;
+  if (state.activeId === name) state.activeId = target;
+  await saveSession(target, savedSess);
+  showToast(`✓ Guardado como "${target}"`);
 }
 
 async function clearChat() {
   const name = state.activeId;
-  if (!name) return;
-  state.sessions[name] = { messages: [], tools: {}, mem: {}, tokens: 0, ctx: 0, channel: 'web', updated: Date.now() / 1000 };
-  await saveSession(name, state.sessions[name]);
-  render();
+  const old = state.sessions[name];
+  if (!name || !old) return;
+  state.moreMenu = false;
+  state.sessions[name] = {
+    messages: [], tools: {}, mem: {}, tokens: 0, ctx: 0,
+    channel: old.channel || 'web', ...(old.incognito ? { incognito: true } : {}),
+    updated: Date.now() / 1000,
+  };
+  if (!old.incognito && (old.messages || []).length) {
+    await saveSession(name, state.sessions[name]);
+  }
+  showToast('✓ Conversación vaciada');
 }
 
 function flashNotice(text, ms = 2500) {
@@ -1220,12 +1475,16 @@ async function compactChat() {
   const name = state.activeId;
   if (!name || state.compacting) return;
   const sess = state.sessions[name];
+  if (sess?.incognito) {
+    flashNotice('No disponible en modo incógnito');
+    return;
+  }
   // nothing to compact on a short chat — give feedback instead of silently doing nothing
   if (!sess || (sess.messages || []).length <= 4) {
     flashNotice('Nada para compactar todavía (conversación corta)');
     return;
   }
-  if (!state.modelId) { alert('Selecciona un modelo primero.'); return; }
+  if (!state.modelId) { showAlertModal('Falta modelo', 'Selecciona un modelo primero.'); return; }
 
   state.compacting = true;
   render();
@@ -1236,11 +1495,40 @@ async function compactChat() {
       flashNotice('✓ Conversación compactada');
     }
   } catch (e) {
-    alert(`No se pudo compactar: ${e.message}`);
+    showAlertModal('No se pudo compactar', e.message);
   } finally {
     state.compacting = false;
     render();
   }
+}
+
+function deriveTitle(prompt) {
+  const clean = String(prompt || '')
+    .split('\n')[0]
+    .replace(/^[#*>`\-\s]+/, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!clean) return '';
+  if (clean.length <= 36) return clean;
+  const cut = clean.slice(0, 36);
+  const sp = cut.lastIndexOf(' ');
+  return (sp > 16 ? cut.slice(0, sp) : cut).trim() + '…';
+}
+
+async function autoTitleIfDefault(name, prompt) {
+  const sess = state.sessions[name];
+  if (!sess || sess.incognito || !/^Chat \d+$/.test(name)) return;
+  if ((sess.messages || []).filter(m => m.role === 'user').length !== 1) return;
+  let candidate = deriveTitle(prompt);
+  if (!candidate || candidate === name) return;
+  if (state.sessions[candidate]) candidate = `${candidate} (${name.split(' ')[1]})`;
+  if (state.sessions[candidate]) return;
+  try {
+    await renameSession(name, candidate);
+    delete state.sessions[name];
+    state.sessions[candidate] = sess;
+    if (state.activeId === name) state.activeId = candidate;
+  } catch { /* ignore collision */ }
 }
 
 async function commitRename(oldName) {
@@ -1255,26 +1543,82 @@ async function commitRename(oldName) {
     state.sessions[newName] = sess;
     state.activeId = newName;
   } catch (e) {
-    alert(`No se pudo renombrar: ${e.message}`);
+    showAlertModal('No se pudo renombrar', e.message);
   }
   render();
 }
 
-async function deleteSpace(name) {
-  if (!confirm(`¿Borrar "${name}"?`)) return;
-  delete state.sessions[name];
-  await deleteSession(name);
-  const remaining = Object.keys(state.sessions);
-  state.activeId = remaining[0] || null;
-  if (!state.activeId) await newChat();
+function deleteSpace(name) {
+  const sess = state.sessions[name];
+  if (!sess) return;
+  state.menuId = null;
+  const doDelete = async () => {
+    delete state.sessions[name];
+    if (!sess.incognito) await deleteSession(name);
+    const remaining = Object.entries(state.sessions)
+      .sort((a, b) => (b[1].updated || 0) - (a[1].updated || 0))
+      .map(([k]) => k);
+    state.activeId = remaining[0] || null;
+    if (!state.activeId) await newChat(); else render();
+  };
+  if (sess.incognito && !(sess.messages || []).length) {
+    doDelete();
+    return;
+  }
+  state.modal = {
+    kind: 'confirm',
+    title: 'Borrar conversación',
+    body: `¿Seguro que quieres borrar "${name}"? Esta acción no se puede deshacer.`,
+    confirmLabel: 'Borrar',
+    danger: true,
+    onConfirm: doDelete,
+  };
   render();
 }
 
-function selectModel(name) {
+function confirmDeleteAll() {
+  state.moreMenu = false;
+  const hasTg = Object.values(state.sessions).some(s => s.channel === 'telegram');
+  state.modal = {
+    kind: 'confirm',
+    title: 'Borrar todos los chats',
+    body: 'Se eliminarán permanentemente todas las conversaciones Web guardadas en SQLite local (los chats incógnito actuales también se limpiarán).',
+    confirmLabel: 'Borrar todos',
+    danger: true,
+    includeTelegramToggle: hasTg,
+    includeTelegram: false,
+    onConfirm: async (m) => {
+      const channel = m.includeTelegram ? 'all' : 'web';
+      const res = await deleteAllSessionsApi(channel);
+      for (const [k, s] of Object.entries(state.sessions)) {
+        if (channel === 'all' || s.channel !== 'telegram') delete state.sessions[k];
+      }
+      state.activeId = Object.keys(state.sessions)[0] || null;
+      if (!state.activeId) await newChat();
+      showToast(`✓ ${res.deleted || 0} chat${res.deleted === 1 ? '' : 's'} borrado${res.deleted === 1 ? '' : 's'}`);
+    },
+  };
+  render();
+}
+
+async function refreshContextLimit(model) {
+  if (!model) return;
+  try {
+    const data = await apiGet(`/api/context-limit?model=${encodeURIComponent(model)}`);
+    if (data?.limit) {
+      state.modelCtxLimit = data.limit;
+      render();
+    }
+  } catch { /* fallback to default */ }
+}
+
+async function selectModel(name) {
   state.modelId = name;
   state.modelMenu = false;
+  state.modelCtxLimit = null;
   savePrefs();
   render();
+  await refreshContextLimit(name);
 }
 
 function mcpFormReset() {
@@ -1388,20 +1732,30 @@ async function importMcps() {
   render();
 }
 
-async function delMcp(name) {
-  if (!confirm(`¿Quitar "${name}" del mcp.json?`)) return;
-  state.mcpError = null;
-  try {
-    const r = await fetch(`/api/mcps/${encodeURIComponent(name)}`, { method: 'DELETE' });
-    if (!r.ok) throw new Error(await r.text());
-    const data = await r.json();
-    state.mcpServers = data.servers;
-    state.mcpConfigs = data.configs;
-    state.selectedMcps = state.selectedMcps.filter(n => n !== name);
-    localStorage.setItem('la-mcps2', JSON.stringify(state.selectedMcps));
-  } catch (e) {
-    state.mcpError = e.message;
-  }
+function delMcp(name) {
+  state.modal = {
+    kind: 'confirm',
+    title: 'Quitar servidor MCP',
+    body: `¿Quitar "${name}" del mcp.json del proyecto?`,
+    confirmLabel: 'Quitar',
+    danger: true,
+    onConfirm: async () => {
+      state.mcpError = null;
+      try {
+        const r = await fetch(`/api/mcps/${encodeURIComponent(name)}`, { method: 'DELETE' });
+        if (!r.ok) throw new Error(await r.text());
+        const data = await r.json();
+        state.mcpServers = data.servers;
+        state.mcpConfigs = data.configs;
+        state.selectedMcps = state.selectedMcps.filter(n => n !== name);
+        localStorage.setItem('la-mcps2', JSON.stringify(state.selectedMcps));
+        showToast(`✓ "${name}" eliminado`);
+      } catch (e) {
+        state.mcpError = e.message;
+      }
+      render();
+    },
+  };
   render();
 }
 
@@ -1419,6 +1773,19 @@ async function saveSoul() {
   await apiPost('/api/soul', { content: state.soulDraft });
   state.sysPrompt = state.soulDraft;
   state.soulEditing = false;
+  showToast('✓ soul.md guardado');
+}
+
+async function toggleTraces() {
+  state.tracesOpen = !state.tracesOpen;
+  if (state.tracesOpen) {
+    try {
+      const data = await apiGet('/api/traces?limit=25');
+      state.traces = data.traces || [];
+    } catch {
+      state.traces = [];
+    }
+  }
   render();
 }
 
@@ -1441,8 +1808,17 @@ function editMessage(idx) {
   sess.messages = sess.messages.slice(0, cut);
   for (const k of Object.keys(sess.tools || {})) if (+k >= cut) delete sess.tools[k];
   for (const k of Object.keys(sess.mem || {})) if (+k >= cut) delete sess.mem[k];
-  saveSession(state.activeId, sess);
+  if (!sess.incognito) saveSession(state.activeId, sess);
   render();
+}
+
+async function regenMessage(idx) {
+  const sess = state.sessions[state.activeId];
+  if (!sess?.messages?.[idx] || sess.messages[idx].role !== 'assistant' || state.sending) return;
+  const prevUser = sess.messages[idx - 1];
+  if (!prevUser || prevUser.role !== 'user') return;
+  editMessage(idx);
+  await sendMessage();
 }
 
 function exportChat(format) {
@@ -1462,6 +1838,8 @@ async function copyChat() {
   const sess = state.sessions[state.activeId];
   const text = (sess?.messages || []).map(m => `${m.role}: ${m.content}`).join('\n\n---\n\n');
   await navigator.clipboard.writeText(text);
+  state.moreMenu = false;
+  showToast('✓ Conversación copiada');
 }
 
 function updateComposer() {
@@ -1471,7 +1849,8 @@ function updateComposer() {
     ta.style.height = Math.min(ta.scrollHeight, 200) + 'px';
   }
   const box = $('#composer-box');
-  if (box) box.style.borderColor = state.taFocus ? 'var(--ac)' : 'var(--bd)';
+  const isIncog = !!state.sessions[state.activeId]?.incognito;
+  if (box) box.style.borderColor = state.taFocus ? (isIncog ? 'var(--inc)' : 'var(--ac)') : (isIncog ? 'rgba(159,122,234,.45)' : 'var(--bd)');
   const count = $('#composer-count');
   if (count) {
     count.textContent = `${state.draft.length} car.`;
@@ -1505,7 +1884,7 @@ async function sendMessage() {
   // block while compacting: both would write the same session (race)
   if (!text || state.sending || state.compacting) return;
   if (!state.activeId) await newChat();
-  if (!state.modelId) { alert('Selecciona un modelo primero.'); return; }
+  if (!state.modelId) { showAlertModal('Falta modelo', 'Selecciona un modelo primero.'); return; }
 
   state.draft = '';
   state.sending = true;
@@ -1513,6 +1892,10 @@ async function sendMessage() {
 
   const name = state.activeId;
   const sess = state.sessions[name];
+  const isIncog = !!sess.incognito;
+  const priorHistory = isIncog
+    ? (sess.messages || []).map(m => ({ role: m.role, content: m.content }))
+    : [];
   sess.messages.push({ role: 'user', content: text });
   sess.updated = Date.now() / 1000;
 
@@ -1520,6 +1903,9 @@ async function sendMessage() {
   const aiIdx = sess.messages.length;
   sess.messages.push({ role: 'assistant', content: '', think: '', streaming: true, model: state.modelId });
   render();
+
+  const toolGroups = ['web', 'vault', 'html', 'workspace'].filter(k => state.caps[k]);
+  if (toolGroups.length) toolGroups.push('skills');
 
   try {
     const body = {
@@ -1529,11 +1915,14 @@ async function sendMessage() {
       temperature: state.temp,
       top_p: state.topP,
       max_tokens: state.maxTok || null,
-      num_ctx: ctxTokens(state.ctx),
+      num_ctx: state.ctx === 'auto' ? null : ctxTokens(state.ctx),
       system: state.sysPrompt || null,
-      use_tools: state.caps.web || state.caps.vault || state.caps.html,
+      use_tools: toolGroups.length > 0,
+      tool_groups: toolGroups,
       think: state.caps.thinking,
-      use_memory: state.caps.memoria,
+      use_memory: isIncog ? false : state.caps.memoria,
+      incognito: isIncog,
+      history: priorHistory,
       mcp_servers: state.selectedMcps,
     };
 
@@ -1587,10 +1976,13 @@ async function sendMessage() {
     const last = sess.messages[sess.messages.length - 1];
     if (last && last.streaming) { last.streaming = false; }
     sess.updated = Date.now() / 1000;
-    await saveSession(name, sess);
+    if (!isIncog) {
+      await saveSession(name, sess);
+      await autoTitleIfDefault(name, text);
+    }
     render();
     // auto-compact: free up context once we cross 85% usage, if enabled
-    if (state.autoCompact && !state.compacting) {
+    if (!isIncog && state.autoCompact && !state.compacting) {
       const ratio = (sess.ctx || 0) / ctxTokens(state.ctx);
       if (ratio > 0.85) await compactChat();
     }
@@ -1607,10 +1999,17 @@ function handleEvent(ev, sess, aiIdx, name) {
     m.think = (m.think || '') + (ev.token || '');
     m.phase = 'think';
   } else if (ev.type === 'tool') {
-    // we store the tool calls to show at the end
     sess.tools = sess.tools || {};
     sess.tools[aiIdx] = sess.tools[aiIdx] || [];
     sess.tools[aiIdx].push({ tool: ev.name, args: ev.args, result: '' });
+    render();
+    return;
+  } else if (ev.type === 'tool_result') {
+    const list = (sess.tools || {})[aiIdx] || [];
+    const entry = [...list].reverse().find(c => c.tool === ev.name && !c.result);
+    if (entry) entry.result = ev.result || '(sin salida)';
+    render();
+    return;
   } else if (ev.type === 'recall') {
     if (ev.count > 0) m.recall = ev.count;
   } else if (ev.type === 'done') {
@@ -1680,8 +2079,10 @@ async function init() {
       apiGet('/api/models'),
     ]);
     state.sessions = sessions;
-    const names = Object.keys(sessions);
-    state.activeId = names[0] || null;
+    const sortedNames = Object.entries(sessions)
+      .sort((a, b) => (b[1].updated || 0) - (a[1].updated || 0))
+      .map(([k]) => k);
+    state.activeId = sortedNames[0] || null;
 
     state.models = models.models.map(m => ({
       ...m,
@@ -1693,6 +2094,7 @@ async function init() {
               || state.models[0];
     state.modelId = pick?.name;
     if (!state.activeId) await newChat(); else render(); // UI already visible, without waiting for the rest
+    refreshContextLimit(state.modelId);
 
     // non-critical: env + mcps + soul arrive later and re-render without blocking startup
     const [env, mcps, soul] = await Promise.all([
@@ -1704,6 +2106,7 @@ async function init() {
       ...state.cfg,
       ollamaUrl: env.ollama_url || '',
       vaultDir: env.vault_dir || '',
+      workspaceDir: env.workspace_dir || '',
       tgToken: env.tg_token || '',
       tgChats: env.tg_chats || '',
     };

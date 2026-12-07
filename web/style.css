@@ -5,6 +5,7 @@
   --bg0:#101014; --bg1:#16161B; --bg2:#1D1D24; --bg3:#26262E;
   --bd:#2A2A33; --bd2:#3E3E4A; --tx:#ECECF1; --tx2:#A6A6B4; --tx3:#73737F;
   --ac:#E17A54; --ac2:#EA8A66; --acbg:rgba(225,122,84,.13);
+  --inc:#9F7AEA; --incbg:rgba(159,122,234,.14);
   --ok:#4CAF82; --err:#E5555A; --errbg:rgba(229,85,90,.09);
   --usr:#22222B; --code:#131318;
   --ck:#C39AE8; --cs:#93C89A; --cf:#7FB3E8; --cc:#6E7681; --cn:#E8B368;
@@ -15,6 +16,7 @@
   --bg0:#F7F6F3; --bg1:#EFEEE9; --bg2:#FFFFFF; --bg3:#E8E7E1;
   --bd:#E0DFD8; --bd2:#C6C5BD; --tx:#1D1D23; --tx2:#5D5D68; --tx3:#8F8F9A;
   --ac:#C75F3D; --ac2:#B45435; --acbg:rgba(199,95,61,.10);
+  --inc:#6B46C1; --incbg:rgba(107,70,193,.10);
   --ok:#2E8F63; --err:#C93A40; --errbg:rgba(201,58,64,.07);
   --usr:#ECEBE4; --code:#F1F0EB;
   --ck:#8A46C8; --cs:#3A7D44; --cf:#2563AB; --cc:#8A8F98; --cn:#A05A12;
@@ -78,3 +80,27 @@ textarea { outline:none; }
 .code-copy { margin-left:auto; display:flex; align-items:center; gap:5px; border:none; background:transparent; color:var(--tx3); font-family:inherit; font-size:11.5px; cursor:pointer; padding:3px 6px; border-radius:6px; }
 .code-copy:hover { color:var(--tx); background:var(--bg3); }
 .code-block pre { margin:0; border:none; border-radius:0; padding:14px; }
+
+/* interacciones y estados hover */
+.sb-row:hover { background:var(--bg2) !important; }
+.sb-row.active:hover { background:var(--bg3) !important; }
+.sb-row .sb-row-menu { opacity:.45; transition:opacity .12s, background .12s; }
+.sb-row:hover .sb-row-menu, .sb-row.active .sb-row-menu { opacity:1; }
+.icon-btn:hover:not(:disabled) { background:var(--bg2) !important; color:var(--tx) !important; }
+.menu-item:hover { background:var(--bg3) !important; }
+.suggest-card:hover { border-color:var(--ac) !important; background:var(--bg2) !important; }
+.cap-pill:hover { border-color:var(--bd2) !important; color:var(--tx2) !important; }
+
+/* toast flotante */
+.toast {
+  position:fixed; right:22px; bottom:22px; z-index:120;
+  background:var(--bg2); color:var(--tx); border:1px solid var(--bd2);
+  border-radius:10px; padding:9px 14px; font-size:12.5px; font-weight:500;
+  box-shadow:var(--shadow); display:flex; align-items:center; gap:8px;
+  animation:lcIn .18s ease;
+}
+
+@media (max-width: 768px) {
+  aside[data-screen-label="Sidebar"] { width:220px !important; min-width:220px !important; }
+  aside[data-screen-label="Panel Avanzado"] { width:100% !important; }
+}

@@ -15,6 +15,7 @@ cowork.db
 trace.jsonl
 *.jsonl
 static/*.html
+workspace/
 
 # personal del usuario — NUNCA commitear (usa los .example / _fallback de base)
 prompts/soul.md

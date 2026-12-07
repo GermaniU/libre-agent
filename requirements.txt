@@ -1,8 +1,12 @@
 # Pineado a versiones probadas (estabilidad/reproducibilidad).
 # Para actualizar a propósito: subir una versión, probar, y re-freezar.
 streamlit==1.42.0
-starlette==0.40.0
-fastapi==0.115.6
+# MCP 1.28.1 requires Starlette >=0.48 on Python 3.14, while FastAPI 0.115.6
+# caps Starlette below 0.42. Keep the tested pair on older Python; use a newer
+# FastAPI (and let its Starlette requirement resolve) on Python 3.14+.
+starlette==0.40.0; python_version < "3.14"
+fastapi==0.115.6; python_version < "3.14"
+fastapi==0.165.0; python_version >= "3.14"
 uvicorn[standard]==0.34.0
 requests==2.34.2
 ddgs==9.14.4

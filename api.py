@@ -3,6 +3,7 @@
 Does not replace the agent logic: it delegates everything to agent.py, clients.py,
 store.py, memory.py, trace.py, etc. It only adds an HTTP layer + a static frontend.
 """
+import contextlib
 import json
 import logging
 import os
@@ -19,6 +20,8 @@ import config
 import mcp_bridge
 import prompts
 import store
+import tools
+import trace
 
 # Entry point: configure logging once (LOG_LEVEL env overrides; default INFO).
 logging.basicConfig(
@@ -31,7 +34,15 @@ _DIR = os.path.dirname(os.path.abspath(__file__))
 _WEB_DIR = os.path.join(_DIR, "web")
 _STATIC_DIR = os.path.join(_DIR, "static")
 
-app = FastAPI(title="LocalAgent API", version="0.1.0")
+@contextlib.asynccontextmanager
+async def _lifespan(_app):
+    _, err = tools.ensure_workspace()
+    if err:
+        log.warning("%s", err)
+    yield
+
+
+app = FastAPI(title="LocalAgent API", version="0.1.0", lifespan=_lifespan)
 
 # The frontend is served from the same origin; CORS only for local origins
 # (with "*" any page open in the browser could read /api/sessions).
@@ -58,8 +69,11 @@ class ChatRequest(BaseModel):
     num_ctx: int | None = None
     system: str | None = None  # override of soul.md for this session
     use_tools: bool = True
+    tool_groups: list[str] | None = None
     think: bool | None = None
     use_memory: bool = True
+    incognito: bool = False
+    history: list[dict] = Field(default_factory=list)
     mcp_servers: list[str] = Field(default_factory=list)
 
 
@@ -89,7 +103,7 @@ def health():
 
 @app.get("/api/models")
 def list_models():
-    """Chat/vision models available in Ollama, with a VRAM indicator."""
+    """Chat/vision models available from local Ollama or OpenAI-compatible backends."""
     try:
         models = clients.list_local_models()
     except Exception as e:
@@ -107,6 +121,12 @@ def load_sessions():
 def save_session(name: str, req: SaveSessionRequest):
     store.save_session(name, req.data)
     return {"ok": True}
+
+
+@app.delete("/api/sessions")
+def delete_all_sessions(channel: str | None = None):
+    deleted = store.delete_all_sessions(channel)
+    return {"ok": True, "deleted": deleted}
 
 
 @app.delete("/api/sessions/{name}")
@@ -337,6 +357,11 @@ def context_limit(model: str):
     return {"limit": clients.context_limit(model)}
 
 
+@app.get("/api/traces")
+def list_traces(limit: int = 30):
+    return {"traces": trace.recent(max(1, min(limit, 200)))}
+
+
 @app.post("/api/compact")
 def compact(req: CompactRequest):
     """Summarizes the old part of a session and collapses it into one message.
@@ -394,8 +419,20 @@ def chat(req: ChatRequest):
 
     def event_stream():
         sess_name = req.session
-        sess = store.load_session(sess_name) or {"messages": [], "tools": {}, "mem": {},
-                                                  "tokens": 0, "ctx": 0}
+        if req.incognito:
+            sess = {
+                "messages": [
+                    {"role": m.get("role", "user"), "content": m.get("content", "")}
+                    for m in req.history
+                ],
+                "tools": {},
+                "mem": {},
+                "tokens": 0,
+                "ctx": 0,
+            }
+        else:
+            sess = store.load_session(sess_name) or {"messages": [], "tools": {}, "mem": {},
+                                                      "tokens": 0, "ctx": 0}
         sess.setdefault("messages", [])
         sess.setdefault("tools", {})
         sess.setdefault("mem", {})
@@ -434,8 +471,9 @@ def chat(req: ChatRequest):
             for ev in agent.run_turn(
                 req.model, sess["messages"], req.message, soul,
                 channel="web", temperature=req.temperature, options=opts,
-                use_tools=req.use_tools, think=req.think, use_memory=req.use_memory,
-                bridge=bridge, stream=True,
+                use_tools=req.use_tools, tool_groups=req.tool_groups,
+                think=req.think, use_memory=req.use_memory,
+                bridge=bridge, stream=True, incognito=req.incognito,
             ):
                 t = ev["type"]
                 if t == "recall":
@@ -447,6 +485,8 @@ def chat(req: ChatRequest):
                     yield _event("think", {"token": ev["token"]})
                 elif t == "tool":
                     yield _event("tool", {"name": ev["name"], "args": ev["args"]})
+                elif t == "tool_result":
+                    yield _event("tool_result", {"name": ev["name"], "result": ev["result"]})
                 elif t == "error":
                     yield _event("error", {"text": ev["text"]})
                 elif t == "done":
@@ -455,11 +495,13 @@ def chat(req: ChatRequest):
                     finished = True
         finally:
             # persist even if the client disconnected mid-stream (the generator gets closed
-            # at a yield): otherwise the user's message and the partial reply are lost
+            # at a yield): otherwise the user's message and the partial reply are lost.
+            # In incognito mode we never persist to SQLite.
             if not finished:
                 reply = "".join(partial).strip()
                 reply = (reply + "\n\n" if reply else "") + "⚠️ Respuesta interrumpida."
-            _persist_turn(sess_name, sess, reply, calls_log, usage, saved_facts)
+            if not req.incognito:
+                _persist_turn(sess_name, sess, reply, calls_log, usage, saved_facts)
 
         yield _event("done", {
             "reply": reply,

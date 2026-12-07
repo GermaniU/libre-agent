@@ -54,8 +54,9 @@ def build_system(soul_text, prompt, use_memory=True, k=4):
 
 
 def run_turn(model, history, prompt, soul, *, channel="web", temperature=0.4,
-             options=None, use_tools=True, think=None, use_memory=True,
-             bridge=None, stream=True, on_tool=None):
+             options=None, use_tools=True, tool_groups=None, think=None,
+             use_memory=True, bridge=None, stream=True, on_tool=None,
+             incognito=False):
     """Run one full agent turn as a generator of events. THE shared turn loop.
 
     Every gateway (SPA, Streamlit UI, Telegram bot) consumes these events and only
@@ -65,15 +66,18 @@ def run_turn(model, history, prompt, soul, *, channel="web", temperature=0.4,
 
     ``history`` is the conversation so far (role/content dicts) INCLUDING the new user
     message. ``soul`` is the system prompt (the caller may override it per session).
+    When ``incognito=True``, memory recall/auto-save and disk tracing are skipped.
 
     Yields event dicts by ``type``:
       {"type": "recall", "count": N, "facts": [...]}
       {"type": "token", "token": "..."}            (only when stream=True)
       {"type": "tool", "name": "...", "args": {...}}
+      {"type": "tool_result", "name": "...", "result": "..."}
       {"type": "error", "text": "..."}             (before the final done, on failure)
       {"type": "done", "reply", "calls", "usage", "meta", "saved_facts", "error"}
     """
-    system, recalled = build_system(soul, prompt, use_memory)
+    effective_memory = use_memory and not incognito
+    system, recalled = build_system(soul, prompt, effective_memory)
     messages = [{"role": "system", "content": system}]
     messages += [{"role": m["role"], "content": m["content"]} for m in history]
     yield {"type": "recall", "count": len(recalled), "facts": recalled}
@@ -87,7 +91,8 @@ def run_turn(model, history, prompt, soul, *, channel="web", temperature=0.4,
         if stream:
             for kind, pl in clients.chat_stream_with_tools(
                     model, messages, temperature=temperature, bridge=bridge,
-                    use_tools=use_tools, think=think, options=options):
+                    use_tools=use_tools, tool_groups=tool_groups,
+                    think=think, options=options):
                 if kind == "token":
                     yield {"type": "token", "token": pl}
                 elif kind == "think":
@@ -95,12 +100,16 @@ def run_turn(model, history, prompt, soul, *, channel="web", temperature=0.4,
                 elif kind == "tool":
                     name, args = pl
                     yield {"type": "tool", "name": name, "args": args}
+                elif kind == "tool_result":
+                    name, res = pl
+                    yield {"type": "tool_result", "name": name, "result": res}
                 elif kind == "done":
                     reply, calls_log, usage = pl["reply"], pl["calls"], pl["usage"]
         else:
             reply, calls_log, usage = clients.chat_with_tools(
                 model, messages, temperature=temperature, bridge=bridge,
-                use_tools=use_tools, think=think, on_tool=on_tool, options=options)
+                use_tools=use_tools, tool_groups=tool_groups,
+                think=think, on_tool=on_tool, options=options)
         saved_ok = True
     except Exception as e:
         err_msg = str(e)
@@ -109,21 +118,24 @@ def run_turn(model, history, prompt, soul, *, channel="web", temperature=0.4,
 
     secs = time.time() - t0
     saved_facts, meta = finalize(channel, prompt, reply, calls_log, usage, secs, model,
-                                 use_memory=use_memory and saved_ok, recalled=recalled,
-                                 error=err_msg)
+                                 use_memory=effective_memory and saved_ok, recalled=recalled,
+                                 error=err_msg, incognito=incognito)
     yield {"type": "done", "reply": reply, "calls": calls_log, "usage": usage,
            "meta": meta, "saved_facts": saved_facts, "error": err_msg}
 
 
 def finalize(channel, prompt, reply, calls, usage, secs, model,
-             use_memory=True, recalled=None, error=None):
+             use_memory=True, recalled=None, error=None, incognito=False):
     """Post-turn work common to all channels: memory auto-save + tracing.
 
     Returns (saved_facts, meta). meta = {gen, total, secs, tps} to show in the UI/bot.
+    When ``incognito=True``, nothing is written to memory or trace.jsonl.
     """
     gen = usage.get("gen", usage.get("total", 0))
     meta = {"gen": gen, "total": usage.get("total", 0), "secs": round(secs, 1),
             "tps": round(gen / secs, 1) if secs > 0 else 0}
+    if incognito:
+        return [], meta
     saved = []
     if use_memory and not error:
         saved = memory.remember_from_exchange(prompt, reply, model)

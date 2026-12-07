@@ -69,3 +69,17 @@ def test_denylist_bloquea_destructivos():
 def test_denylist_permite_benignos():
     for cmd in BENIGNOS:
         assert not tools._BLOCKED_CMD.search(cmd), f"no debería bloquear: {cmd}"
+
+
+def test_list_dir_y_run_cmd_crean_workspace_si_no_existe(tmp_path, monkeypatch):
+    ws = tmp_path / "nuevo-ws"
+    assert not ws.exists()
+    monkeypatch.setattr(config, "WORKSPACE_DIR", str(ws))
+    assert tools.list_dir(".") == "(carpeta vacía)"
+    assert ws.is_dir()
+
+    ws2 = tmp_path / "nuevo-ws-2"
+    monkeypatch.setattr(config, "WORKSPACE_DIR", str(ws2))
+    out = tools.run_cmd("echo ok")
+    assert "[exit 0]" in out
+    assert ws2.is_dir()

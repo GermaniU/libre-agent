@@ -36,9 +36,12 @@ VAULT_DIR = os.getenv("VAULT_DIR", "/mnt/c/Sites/Data")  # physical vault (git r
 # Subfolder with one note per day (Obsidian's "Daily Notes" convention by default).
 # Set to "" to disable the daily-notes section in vault_recent for vaults that don't use one.
 VAULT_DAILY_DIR = os.getenv("VAULT_DAILY_DIR", "Daily Notes")
-# Root where the model can create projects/scripts (C:\Sites from Windows).
-# To isolate from your existing repos, point to a subfolder, e.g.: /mnt/c/Sites/localagent-projects
-WORKSPACE_DIR = os.getenv("WORKSPACE_DIR", "/mnt/c/Sites")
+# Root where the model can create projects/scripts. Falls back to /mnt/c/Sites on WSL,
+# or ./workspace inside the project on macOS/Linux when WORKSPACE_DIR is unset.
+_DEFAULT_WS = "/mnt/c/Sites" if os.path.isdir("/mnt/c/Sites") else os.path.join(
+    os.path.dirname(os.path.abspath(__file__)), "workspace"
+)
+WORKSPACE_DIR = os.getenv("WORKSPACE_DIR", _DEFAULT_WS)
 
 # --- VRAM limit (set VRAM_GB to your GPU). Models > this threshold spill to CPU. ---
 VRAM_BYTES = int(float(os.getenv("VRAM_GB", "12")) * 1024**3)
@@ -60,7 +63,9 @@ MAX_TOOL_ROUNDS = max(1, int(os.getenv("MAX_TOOL_ROUNDS", "6")))
 
 # Max chars per MCP tool description sent to the model. Lower it (e.g. 250) to shrink the
 # prompt when large MCPs (many tools) are active — faster prompt eval, slightly less guidance.
-MCP_TOOL_DESC_MAX = int(os.getenv("MCP_TOOL_DESC_MAX", "900"))
+MCP_TOOL_DESC_MAX = int(os.getenv("MCP_TOOL_DESC_MAX", "400"))
+# Max chars returned by a single tool execution before truncating to protect small-model context.
+MAX_TOOL_RESULT_CHARS = int(os.getenv("MAX_TOOL_RESULT_CHARS", "8000"))
 # Tools MCP que NO se ofrecen al modelo (siguen invocables por código). Ops de mantenimiento
 # o bulk que pueden volcar payloads gigantes y reventar el contexto (p.ej. exportar TODA la
 # memoria de una). Coma-separado, override por env.
