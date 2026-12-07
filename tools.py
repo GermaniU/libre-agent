@@ -476,7 +476,13 @@ def get_current_datetime():
     """Return the current local date, time, and timezone."""
     from datetime import datetime
 
-    return datetime.now().astimezone().isoformat(timespec="seconds")
+    now = datetime.now().astimezone()
+    dias = ["lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo"]
+    meses = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto",
+             "septiembre", "octubre", "noviembre", "diciembre"]
+    # Spell out weekday and month: small models miscompute the weekday from bare ISO.
+    return (f"{now.isoformat(timespec='seconds')} — {dias[now.weekday()]} {now.day} de "
+            f"{meses[now.month - 1]} de {now.year}, {now:%H:%M} (UTC{now:%z})")
 
 
 # ---------------------------------------------------------------- specs
