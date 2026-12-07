@@ -55,3 +55,14 @@ Usa `--host 127.0.0.1` si el perfil lee notas personales: `0.0.0.0` expone la AP
 ## Pasar el perfil a Hermes
 
 Copia la carpeta a `~/.hermes/profiles/<nombre>/` (SOUL.md en la raíz, `memories/` igual). El formato de entradas con `§` y los presupuestos de caracteres son los mismos.
+
+## Leer libros completos y verificar citas
+
+- `vault_read(path, offset, max_chars)` pagina notas largas (máx. 7000 caracteres por llamada) y termina con un pie `continúa con offset=N`. Antes los libros se truncaban en silencio.
+- `vault_find(path, query)` va directo a un capítulo numerado (`cap 33`, `capítulo 33`, `33`, `chapter 3`) o devuelve los párrafos que mejor coinciden con las palabras (sin acentos). Respeta `VAULT_ALLOW`.
+- `SOURCE_VERIFY=1` activa `verify.py`: al terminar cada turno revisa la respuesta y, si encuentra (a) una cita de 8+ palabras que no aparece en lo leído en ese turno, (b) referencias de capítulo/sección afirmadas sin haber leído nada, o (c) autores de `VERIFY_AUTHORS` sin fuente leída que los mencione, agrega una nota «⚠️ Verificador de fuentes» al final y emite un evento `verify`. Ignora el eco de la pregunta del usuario y las referencias dentro de preguntas. Es heurístico: reduce el riesgo, no prueba que algo sea verdad.
+
+| Variable | Default | Qué hace |
+|---|---|---|
+| `SOURCE_VERIFY` | `0` | Activa el verificador |
+| `VERIFY_AUTHORS` | vacío | Autores (coma) cuya mención exige fuente leída, p. ej. `Séneca,Biblia,Platón` |
