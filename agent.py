@@ -48,7 +48,7 @@ def build_system(soul_text, prompt, use_memory=True, k=4):
     Returns (system_text, recalled) where ``recalled`` is the list of memories used.
     """
     recalled = memory.recall(prompt, k=k) if use_memory else []
-    show_skills = not config.TOOLS_ALLOWED or "use_skill" in config.TOOLS_ALLOWED
+    show_skills = config.TOOLS_ALLOWED is None or "use_skill" in config.TOOLS_ALLOWED
     system = soul_text + (skills.catalog() if show_skills else "")
     if use_memory and memory.is_file_backend():
         system += profile_files.snapshot_block()

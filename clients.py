@@ -317,6 +317,8 @@ def _run_tool(name, args, bridge, seen=None):
                 f"({len(raw)} chars; cola: …{raw[-120:]}). Probablemente la generación se "
                 "cortó por max_tokens. Reintenta con un contenido más corto o en partes.")
     if bridge and name in bridge.tools:
+        if not tools_mod._hard_allowed(name):
+            return f"Error: la tool '{name}' no está permitida en esta instancia."
         try:
             out = bridge.call(name, args)
         except Exception as e:
@@ -653,7 +655,8 @@ def chat_with_tools(model, messages, temperature=0.4, max_rounds=None, on_tool=N
     """
     import tools
     local_specs = tools.specs_for(tool_groups) if use_tools else []
-    mcp_specs = bridge.specs if bridge else []
+    mcp_specs = [s for s in (bridge.specs if bridge else [])
+                 if tools._hard_allowed(s["function"]["name"])]
     specs = (local_specs + mcp_specs) or None
     if _is_openai(model):  # OpenAI-compatible backend (llama.cpp)
         return _openai_call(_openai_models[model], model, messages, temperature, options,
@@ -735,7 +738,8 @@ def chat_stream_with_tools(model, messages, temperature=0.4, max_rounds=None, br
     """
     import tools
     local_specs = tools.specs_for(tool_groups) if use_tools else []
-    mcp_specs = bridge.specs if bridge else []
+    mcp_specs = [s for s in (bridge.specs if bridge else [])
+                 if tools._hard_allowed(s["function"]["name"])]
     specs = (local_specs + mcp_specs) or None
     if _is_openai(model):  # OpenAI-compatible backend (llama.cpp)
         yield from _openai_stream(_openai_models[model], model, messages, temperature,

@@ -89,8 +89,10 @@ MEMORY_AUTO_EXTRACT = os.getenv(
     "1", "true", "yes", "si", "sí")
 
 # --- Hard tool/vault limits (server-side, the UI cannot widen them) ---
-# Comma-separated tool names the model may ever see/execute. Empty = no restriction.
-TOOLS_ALLOWED = {s.strip() for s in os.getenv("TOOLS_ALLOWED", "").split(",") if s.strip()}
+# Comma-separated tool names (local AND MCP) the model may ever see/execute.
+# Unset = no restriction (None). Set but empty = deny every tool.
+TOOLS_ALLOWED = (None if os.getenv("TOOLS_ALLOWED") is None else
+                 {s.strip() for s in os.getenv("TOOLS_ALLOWED", "").split(",") if s.strip()})
 # Comma-separated vault-relative folders the vault tools may read. Empty = whole vault.
 VAULT_ALLOW = [s.strip().strip("/") for s in os.getenv("VAULT_ALLOW", "").split(",") if s.strip()]
 

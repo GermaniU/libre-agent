@@ -346,6 +346,7 @@ def get_soul():
 @app.post("/api/soul")
 def set_soul(req: SoulUpdate):
     try:
+        os.makedirs(os.path.dirname(_SOUL_PATH) or ".", exist_ok=True)
         with open(_SOUL_PATH, "w", encoding="utf-8") as f:
             f.write(req.content)
         return {"ok": True}

@@ -95,6 +95,57 @@ def test_tools_allowed_is_hard_limit(monkeypatch):
     assert "no está permitida" in tools.execute("run_cmd", {"command": "echo hi"})
 
 
+def test_tools_allowed_empty_denies_all(monkeypatch):
+    monkeypatch.setenv("TOOLS_ALLOWED", "")
+    fresh = importlib.reload(config)
+    try:
+        assert fresh.TOOLS_ALLOWED == set()
+        assert tools.specs_for(None) == []
+        assert "no está permitida" in tools.execute("get_current_datetime", {})
+    finally:
+        monkeypatch.delenv("TOOLS_ALLOWED")
+        importlib.reload(config)
+
+
+class _Bridge:
+    def __init__(self):
+        self.calls = []
+        self.tools = {"srv__leak": None, "srv__ok": None}
+        self.specs = [{"type": "function", "function": {"name": n, "description": "",
+                       "parameters": {"type": "object", "properties": {}}}} for n in self.tools]
+
+    def call(self, name, args):
+        self.calls.append(name)
+        return "MCP-OUT"
+
+
+def test_tools_allowed_filters_mcp_specs_and_calls(monkeypatch):
+    import clients
+    monkeypatch.setattr(config, "TOOLS_ALLOWED", {"srv__ok"})
+    b = _Bridge()
+    seen_specs = {}
+
+    def fake_call(info, model, messages, temperature, options, **kw):
+        seen_specs["names"] = [s["function"]["name"] for s in (kw.get("specs") or [])]
+        return "ok", [], {}
+    monkeypatch.setattr(clients, "_is_openai", lambda m: True)
+    monkeypatch.setattr(clients, "_openai_models", {"m": {}})
+    monkeypatch.setattr(clients, "_openai_call", fake_call)
+    clients.chat_with_tools("m", [{"role": "user", "content": "x"}], bridge=b)
+    assert seen_specs["names"] == ["srv__ok"]
+    out = clients._run_tool("srv__leak", {}, b)
+    assert "no está permitida" in out and b.calls == []
+    assert clients._run_tool("srv__ok", {}, b) == "MCP-OUT"
+
+
+def test_vault_scope_tools_disabled_with_allow(monkeypatch, tmp_path):
+    monkeypatch.setattr(config, "VAULT_DIR", str(tmp_path))
+    monkeypatch.setattr(config, "VAULT_ALLOW", ["Libros"])
+    assert "no está disponible" in tools.vault_search("algo")
+    assert "no está disponible" in tools.vault_recent(3)
+    assert "no está disponible" in tools.vault_pull()
+
+
 def test_vault_allow_blocks_other_folders(tmp_path, monkeypatch):
     (tmp_path / "Libros").mkdir()
     (tmp_path / "Libros" / "a.md").write_text("texto", encoding="utf-8")
@@ -116,7 +167,7 @@ def test_defaults_unchanged_without_profile(monkeypatch):
     fresh = importlib.reload(config)
     try:
         assert fresh.MEMORY_BACKEND == "mcp"
-        assert fresh.SOUL_PATH == "" and fresh.TOOLS_ALLOWED == set() and fresh.VAULT_ALLOW == []
+        assert fresh.SOUL_PATH == "" and fresh.TOOLS_ALLOWED is None and fresh.VAULT_ALLOW == []
         assert fresh.MEMORY_AUTO_EXTRACT is True
     finally:
         importlib.reload(config)

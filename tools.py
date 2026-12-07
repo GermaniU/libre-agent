@@ -59,6 +59,8 @@ def web_fetch(url, max_chars=5000):
 def vault_pull():
     """git pull of the physical vault (from WSL, which is the side that merges well)."""
     import subprocess
+    if config.VAULT_ALLOW:
+        return "Error: vault_pull no está disponible con VAULT_ALLOW."
     r = subprocess.run(["git", "-C", config.VAULT_DIR, "pull", "--no-rebase"],
                        capture_output=True, text=True, timeout=120)
     out = (r.stdout + r.stderr).strip()
@@ -75,6 +77,8 @@ def vault_recent(days=7):
     import datetime
     import os
     import subprocess
+    if config.VAULT_ALLOW:
+        return "Error: vault_recent no está disponible con VAULT_ALLOW (no puede filtrar el ámbito)."
     days = int(days)
     root = config.VAULT_DIR
     recent = set()
@@ -198,6 +202,9 @@ def write_html(filename, content, title=""):
 
 def vault_search(query, limit=6):
     """Search passages in the vault (corpus/Qdrant) and return them cited."""
+    if config.VAULT_ALLOW:
+        return ("Error: vault_search no está disponible con VAULT_ALLOW (el corpus no filtra por "
+                "carpeta). Usa vault_list_dir y vault_read.")
     try:
         hits = clients.corpus_search(query, limit=int(limit))
     except requests.exceptions.RequestException:
@@ -463,7 +470,7 @@ TOOL_GROUPS = {
 
 def _hard_allowed(name):
     """Server-side allowlist (config.TOOLS_ALLOWED); the request can only narrow it."""
-    return not config.TOOLS_ALLOWED or name in config.TOOLS_ALLOWED
+    return config.TOOLS_ALLOWED is None or name in config.TOOLS_ALLOWED
 
 
 def specs_for(groups=None):

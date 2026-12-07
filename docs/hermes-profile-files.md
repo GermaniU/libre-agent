@@ -25,8 +25,8 @@ Todo se activa con variables de entorno. **Sin ellas, LocalAgent se comporta exa
 | `MEMORY_DIR` | `<perfil>/memories` | Dónde viven MEMORY.md y USER.md |
 | `MEMORY_CHAR_LIMIT` / `USER_CHAR_LIMIT` | 2200 / 1375 | Presupuesto por archivo (igual que Hermes). Escrituras que lo excedan se rechazan |
 | `MEMORY_AUTO_EXTRACT` | `0` con `file`, `1` con `mcp` | Extracción automática de hechos tras cada turno. Apagada con `file`: un modelo chico llena de ruido un archivo curado |
-| `TOOLS_ALLOWED` | vacío (todas) | Allowlist **dura** de tools por nombre. La UI/request solo puede reducirla, nunca ampliarla; `execute()` también la aplica |
-| `VAULT_ALLOW` | vacío (todo el vault) | Carpetas o archivos del vault (relativos a `VAULT_DIR`, separados por coma) que las tools `vault_*` pueden leer. Bloquea traversal |
+| `TOOLS_ALLOWED` | sin definir (todas) | Allowlist **dura** de tools por nombre, locales **y MCP**: filtra lo que se ofrece al modelo y se vuelve a comprobar antes de ejecutar. La UI/request solo puede reducirla. Definida pero vacía = ninguna tool |
+| `VAULT_ALLOW` | vacío (todo el vault) | Carpetas o archivos del vault (relativos a `VAULT_DIR`, separados por coma) que `vault_read`/`vault_list_dir` pueden leer; resuelve symlinks y bloquea traversal. Con `VAULT_ALLOW` activo, `vault_search`, `vault_recent` y `vault_pull` se desactivan porque no pueden filtrar por carpeta |
 | `LOCALAGENT_DB` / `LOCALAGENT_TRACE` | junto al repo | Sesiones y trazas por perfil |
 
 ## Cómo funciona la memoria `file`
