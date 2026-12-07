@@ -145,16 +145,86 @@ def memory_add(content, target="memory"):
     return msg if ok else f"No guardado: {msg}"
 
 
-def vault_read(path):
-    """Read a note from the physical vault by relative path (e.g.: 'Daily Notes/2026-07-10.md')."""
+def vault_read(path, offset=0, max_chars=7000):
+    """Read a note from the physical vault by relative path (e.g.: 'Daily Notes/2026-07-10.md').
+
+    Long notes are paged: returns ``max_chars`` starting at ``offset`` plus a footer telling the
+    model how to continue, so books are fully reachable instead of silently truncated.
+    """
     import os
     p, err = _in_vault(path)
     if err:
         return err
     if not os.path.exists(p):
         return f"No existe: {path}"
+    if os.path.isdir(p):
+        return f"Es una carpeta, usa vault_list_dir: {path}"
     with open(p, encoding="utf-8", errors="replace") as f:
-        return f.read()[:12000]
+        text = f.read()
+    offset = max(0, int(offset or 0))
+    max_chars = max(500, min(int(max_chars or 7000), 7000))
+    if offset == 0 and len(text) <= max_chars:
+        return text
+    chunk = text[offset:offset + max_chars]
+    end = offset + len(chunk)
+    footer = f"\n\n[vault_read: caracteres {offset}-{end} de {len(text)}"
+    if end < len(text):
+        footer += f"; continúa con offset={end}, o usa vault_find para ir directo a un pasaje"
+    return chunk + footer + "]"
+
+
+def _fold(s):
+    """Lowercase + strip accents, for accent-insensitive matching."""
+    import unicodedata
+    return "".join(c for c in unicodedata.normalize("NFD", s.lower())
+                   if unicodedata.category(c) != "Mn")
+
+
+def vault_find(path, query, max_hits=4):
+    """Find passages inside ONE vault note: a numbered chapter ('cap 33', 'capítulo 33',
+    'chapter 3', '33') or the paragraphs that best match the query words."""
+    import os
+    import re as _re
+    p, err = _in_vault(path)
+    if err:
+        return err
+    if not os.path.isfile(p):
+        return f"No existe: {path}"
+    with open(p, encoding="utf-8", errors="replace") as f:
+        text = f.read()
+    paras = [x.strip() for x in _re.split(r"\n\s*\n", text) if x.strip()]
+    q = (query or "").strip()
+    m = _re.fullmatch(r"(?:cap(?:[ií]tulo|\.)?|chapter|ch\.?)?\s*(\d{1,3})", _fold(q))
+    if m:
+        n = m.group(1)
+        start = next((i for i, x in enumerate(paras) if _re.match(rf"{n}\.\s", x)), None)
+        if start is None:
+            start = next((i for i, x in enumerate(paras)
+                          if _re.match(rf"#*\s*(chapter|cap[ií]tulo)\s+{n}\b", _fold(x))), None)
+        if start is None:
+            return f"No encontré el capítulo {n} en {path}."
+        out = [paras[start]]
+        for x in paras[start + 1:]:
+            if _re.match(r"\d{1,3}\.\s", x) or _re.match(r"#", x):
+                break
+            out.append(x)
+        body = "\n\n".join(out)
+        return f"[{path} · capítulo {n}]\n{body[:7000]}"
+    words = [w for w in _re.findall(r"\w+", _fold(q)) if len(w) > 2]
+    if not words:
+        return "Error: la búsqueda necesita al menos una palabra de 3 letras o un número de capítulo."
+    scored = []
+    for i, x in enumerate(paras):
+        fx = _fold(x)
+        score = sum(fx.count(w) for w in words) + (3 if _fold(q) in fx else 0)
+        if score:
+            scored.append((score, i))
+    if not scored:
+        return f"Sin coincidencias para «{q}» en {path}."
+    hits = sorted(scored, key=lambda t: (-t[0], t[1]))[:max(1, min(int(max_hits or 4), 8))]
+    parts = [f"[{path} · párrafo {i + 1}/{len(paras)}]\n{paras[i][:1800]}"
+             for _, i in sorted(hits, key=lambda t: t[1])]
+    return "\n\n---\n\n".join(parts)
 
 
 def vault_list_dir(path=""):
@@ -416,7 +486,8 @@ _TOOL_SCHEMAS = [
     ("web_fetch", {"url": "string", "max_chars": "integer"}, ["url"]),
     ("vault_pull", {}, []),
     ("vault_recent", {"days": "integer"}, []),
-    ("vault_read", {"path": "string"}, ["path"]),
+    ("vault_read", {"path": "string", "offset": "integer", "max_chars": "integer"}, ["path"]),
+    ("vault_find", {"path": "string", "query": "string", "max_hits": "integer"}, ["path", "query"]),
     ("vault_list_dir", {"path": "string"}, []),
     ("write_html", {"filename": "string", "content": "string", "title": "string"},
      ["filename", "content"]),
@@ -460,7 +531,8 @@ SPECS = _build_specs()
 
 TOOL_GROUPS = {
     "web": {"web_search", "web_fetch", "get_current_datetime"},
-    "vault": {"vault_pull", "vault_recent", "vault_read", "vault_list_dir", "vault_search"},
+    "vault": {"vault_pull", "vault_recent", "vault_read", "vault_list_dir", "vault_search",
+              "vault_find"},
     "html": {"write_html"},
     "workspace": {"make_dir", "write_file", "read_file", "edit_file", "list_dir", "run_cmd"},
     "skills": {"use_skill"},
@@ -488,7 +560,7 @@ def specs_for(groups=None):
 _IMPLS = {"web_search": web_search, "web_fetch": web_fetch,
           "get_current_datetime": get_current_datetime,
           "vault_search": vault_search, "write_html": write_html,
-          "vault_pull": vault_pull, "vault_recent": vault_recent, "vault_read": vault_read,
+          "vault_pull": vault_pull, "vault_recent": vault_recent, "vault_read": vault_read, "vault_find": vault_find,
           "vault_list_dir": vault_list_dir,
           "make_dir": make_dir, "write_file": write_file, "read_file": read_file,
           "edit_file": edit_file, "list_dir": list_dir, "run_cmd": run_cmd,

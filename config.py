@@ -88,6 +88,11 @@ MEMORY_AUTO_EXTRACT = os.getenv(
     "MEMORY_AUTO_EXTRACT", "0" if MEMORY_BACKEND == "file" else "1").strip().lower() in (
     "1", "true", "yes", "si", "sí")
 
+# Post-check of quotes / chapter refs / author attributions against texts read this turn
+# (see verify.py). Off by default. VERIFY_AUTHORS: comma list of authors to police.
+SOURCE_VERIFY = os.getenv("SOURCE_VERIFY", "0").strip().lower() in ("1", "true", "yes", "si", "sí")
+VERIFY_AUTHORS = os.getenv("VERIFY_AUTHORS", "")
+
 # --- Hard tool/vault limits (server-side, the UI cannot widen them) ---
 # Comma-separated tool names (local AND MCP) the model may ever see/execute.
 # Unset = no restriction (None). Set but empty = deny every tool.

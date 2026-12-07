@@ -28,9 +28,19 @@
     }
   },
   "vault_read": {
-    "description": "Lee una nota completa del vault por ruta relativa, ej: 'Daily Notes/2026-07-10.md'.",
+    "description": "Lee una nota del vault por ruta relativa, ej: 'Daily Notes/2026-07-10.md'. Las notas largas (libros) vienen por páginas: el pie indica el offset para continuar. Para ir directo a un capítulo o tema usa vault_find.",
     "params": {
-      "path": "Ruta relativa dentro del vault"
+      "path": "Ruta relativa dentro del vault",
+      "offset": "Carácter desde donde leer (default 0)",
+      "max_chars": "Caracteres a devolver, máx 7000 (default 7000)"
+    }
+  },
+  "vault_find": {
+    "description": "Busca dentro de UNA nota del vault y devuelve solo los pasajes relevantes. Úsala para citar: un capítulo numerado ('cap 33', 'capítulo 33', 'chapter 3') o palabras clave ('banquete', 'square', 'dinero').",
+    "params": {
+      "path": "Ruta relativa de la nota (ej. un libro)",
+      "query": "Número de capítulo o palabras a buscar",
+      "max_hits": "Máximo de pasajes (default 4, máx 8)"
     }
   },
   "vault_list_dir": {

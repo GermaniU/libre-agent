@@ -9,6 +9,7 @@ import time
 import trace
 
 import clients
+import verify
 import config
 import memory
 import profile_files
@@ -116,6 +117,14 @@ def run_turn(model, history, prompt, soul, *, channel="web", temperature=0.4,
                 use_tools=use_tools, tool_groups=tool_groups,
                 think=think, on_tool=on_tool, options=options)
         saved_ok = True
+        if config.SOURCE_VERIFY:
+            issues = verify.check(reply, calls_log, prompt)
+            if issues:
+                extra = verify.note(issues)
+                reply += extra
+                if stream:
+                    yield {"type": "token", "token": extra}
+                yield {"type": "verify", "issues": issues}
     except Exception as e:
         err_msg = str(e)
         reply = f"⚠️ Error del modelo local: {e}"
