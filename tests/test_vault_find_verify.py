@@ -81,6 +81,14 @@ def test_verify_flags_chapter_refs_without_reading(monkeypatch):
     assert verify.check("Lo explica en el cap. 12.", _calls("12. Si quieres ser mejor...")) == []
 
 
+def test_verify_ignores_proposals_echoes_and_emphasis(monkeypatch):
+    monkeypatch.setattr(config, "VERIFY_AUTHORS", "")
+    assert verify.check("Buen punto. ¿Leemos el cap. 1 o prefieres el 5?", []) == []
+    assert verify.check("Guardado. Repasa el cap. 10 cuando puedas.", [],
+                        "Recuerda que el cap. 10 es el que más me sirve") == []
+    assert verify.check("Confundes «lo que determina el resultado final» con tu esfuerzo.", []) == []
+
+
 def test_verify_ignores_echo_of_user_question(monkeypatch):
     monkeypatch.setattr(config, "VERIFY_AUTHORS", "")
     q = "¿En qué capítulo dice: 'El dinero es la raíz de toda libertad'?"

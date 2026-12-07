@@ -44,7 +44,7 @@ def check(reply, calls, user_text=""):
 
     for q in _QUOTE_RE.findall(reply):
         fq = _fold(q)
-        if len(fq.split()) < 5:
+        if len(fq.split()) < 8:
             continue  # short phrases in quotes are usually emphasis, not citations
         probe = " ".join(fq.split()[:14])
         if asked and probe in asked:
@@ -54,7 +54,16 @@ def check(reply, calls, user_text=""):
                           "no aparece en los textos leídos en este turno")
 
     if not sources:
-        refs = sorted({m.group(0) for m in _REF_RE.finditer(reply)})
+        refs = set()
+        # sentence-level: refs inside questions/proposals ("¿Leemos el cap. 2?") aren't claims,
+        # and refs the user already mentioned are just echoed back.
+        for sent in re.split(r"(?<=[.!?])\s+(?=[¿¡A-ZÁÉÍÓÚÑ*>#-])|\n+", reply):
+            if sent.strip().endswith("?"):
+                continue
+            for m in _REF_RE.finditer(sent):
+                if _fold(m.group(0)) not in asked:
+                    refs.add(m.group(0))
+        refs = sorted(refs)
         if refs:
             issues.append("menciona " + ", ".join(refs) + " sin haber leído el texto en este turno")
 
