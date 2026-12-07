@@ -35,7 +35,20 @@ ALLOWED = int(os.environ["TELEGRAM_ALLOWED_USER"])
 API = f"https://api.telegram.org/bot{TOKEN}"
 
 state = {"model": config.DEFAULT_MODEL, "messages": [], "tokens": 0, "ctx": 0,
-         "mcps": set(), "bridge": None}
+         "mcps": set(config.MCP_DEFAULT), "bridge": None}
+
+
+def _connect_default_mcps():
+    """Open the MCP_DEFAULT servers at startup; a failure leaves the bot without MCPs."""
+    if not state["mcps"]:
+        return
+    try:
+        state["bridge"] = mcp_bridge.MCPBridge(sorted(state["mcps"]))
+        log.info("MCP por defecto: %s (%d tools); errores: %s", state["bridge"].connected,
+                 len(state["bridge"].specs), state["bridge"].errors or "ninguno")
+    except Exception:
+        log.exception("no se pudieron conectar los MCP por defecto %s", sorted(state["mcps"]))
+        state["bridge"] = None
 
 # The Telegram thread is persisted to the SAME SQLite store as the web chats, under a
 # fixed name and tagged with channel="telegram" so the UI can group it. Bonus: the
@@ -286,6 +299,7 @@ def handle_chat(chat, text):
 
 def main():
     _restore()
+    _connect_default_mcps()
     me = rq.get(f"{API}/getMe", timeout=15).json()["result"]["username"]
     print(f"bot @{me} escuchando (user permitido: {ALLOWED})")
     offset = None
