@@ -56,12 +56,29 @@ def _inline(text, slots):
 
 
 def _cells(line):
+    """Split a table row on unescaped ``|`` that are outside inline code; ``\\|`` -> ``|``."""
     line = line.strip()
+    parts, cur, in_code, i = [], [], False, 0
+    while i < len(line):
+        ch = line[i]
+        if ch == "\\" and line[i + 1:i + 2] == "|":
+            cur.append("|")
+            i += 2
+            continue
+        if ch == "`":
+            in_code = not in_code
+        if ch == "|" and not in_code:
+            parts.append("".join(cur))
+            cur = []
+        else:
+            cur.append(ch)
+        i += 1
+    parts.append("".join(cur))
     if line.startswith("|"):
-        line = line[1:]
-    if line.endswith("|"):
-        line = line[:-1]
-    return [c.strip() for c in line.split("|")]
+        parts = parts[1:]
+    if line.endswith("|") and not line.endswith("\\|") and len(parts) > 1:
+        parts = parts[:-1]
+    return [c.strip() for c in parts]
 
 
 def _table(rows, slots):
@@ -198,3 +215,40 @@ def split_markdown(text, limit=LIMIT):
     if buf:
         chunks.append(buf)
     return [c.strip("\n") for c in chunks if c.strip()]
+
+
+HTML_LIMIT = 4096  # Telegram's hard cap on one message, measured on the converted HTML
+
+
+def html_chunks(text, limit=HTML_LIMIT):
+    """Markdown -> list of Telegram HTML bodies, each <= ``limit`` chars.
+
+    ``split_markdown`` measures Markdown, but escaping can grow it (``<`` -> ``&lt;``), so a
+    chunk whose HTML is still too long is re-split into smaller Markdown pieces.
+    """
+    out = []
+    for chunk in split_markdown(text or "…"):
+        body = md_to_telegram_html(chunk) or "…"
+        if len(body) <= limit or len(chunk) < 2:
+            out.append(body)
+            continue
+        pieces = split_markdown(chunk, max(len(chunk) // 2, 1))
+        if len(pieces) < 2:  # no progress possible: hard cut
+            half = len(chunk) // 2
+            pieces = [chunk[:half], chunk[half:]]
+        for piece in pieces:
+            out.extend(html_chunks(piece, limit))
+    return out
+
+
+def split_plain(text, limit=HTML_LIMIT):
+    """Cut plain text into pieces <= limit, preferring line breaks (no silent truncation)."""
+    out = []
+    while len(text) > limit:
+        cut = text.rfind("\n", 0, limit)
+        cut = cut if cut > 0 else limit
+        out.append(text[:cut])
+        text = text[cut:].lstrip("\n") if cut != limit else text[cut:]
+    if text:
+        out.append(text)
+    return out

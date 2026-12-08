@@ -9,6 +9,7 @@ import logging
 import os
 import re
 import subprocess
+import threading
 import time
 import traceback
 
@@ -42,13 +43,19 @@ def _connect_default_mcps():
     """Open the MCP_DEFAULT servers at startup; a failure leaves the bot without MCPs."""
     if not state["mcps"]:
         return
+    wanted = sorted(state["mcps"])
     try:
-        state["bridge"] = mcp_bridge.MCPBridge(sorted(state["mcps"]))
-        log.info("MCP por defecto: %s (%d tools); errores: %s", state["bridge"].connected,
-                 len(state["bridge"].specs), state["bridge"].errors or "ninguno")
+        bridge = mcp_bridge.MCPBridge(wanted)
     except Exception:
-        log.exception("no se pudieron conectar los MCP por defecto %s", sorted(state["mcps"]))
+        log.exception("no se pudieron conectar los MCP por defecto %s", wanted)
         state["bridge"] = None
+        return
+    if sorted(state["mcps"]) != wanted or state["bridge"] is not None:
+        bridge.close()  # /mcp changed the selection while we were connecting: don't clobber it
+        return
+    state["bridge"] = bridge
+    log.info("MCP por defecto: %s (%d tools); errores: %s", bridge.connected,
+             len(bridge.specs), bridge.errors or "ninguno")
 
 # The Telegram thread is persisted to the SAME SQLite store as the web chats, under a
 # fixed name and tagged with channel="telegram" so the UI can group it. Bonus: the
@@ -77,18 +84,26 @@ def _soul():
     return agent.load_soul()
 
 
+def _rejected(r):
+    """True when Telegram refused the message (HTTP error, ok=false or a non-JSON reply)."""
+    if not r.ok:
+        return True
+    try:
+        return not r.json().get("ok")
+    except ValueError:
+        return True
+
+
 def send(chat, text):
     """Send a Markdown reply as Telegram HTML; a chunk Telegram rejects goes as plain text."""
-    for chunk in telegram_format.split_markdown(text or "…"):
-        body = telegram_format.md_to_telegram_html(chunk) or "…"
+    for body in telegram_format.html_chunks(text):
         r = rq.post(f"{API}/sendMessage", timeout=30, json={
             "chat_id": chat, "text": body, "parse_mode": "HTML",
             "link_preview_options": {"is_disabled": True}})
-        if not r.ok or not r.json().get("ok"):
-            log.warning("Telegram rechazó el HTML (%s); reenvío en texto plano",
-                        r.text[:200] if r is not None else "?")
-            rq.post(f"{API}/sendMessage", timeout=30, json={
-                "chat_id": chat, "text": telegram_format.html_to_plain(body)[:4096]})
+        if _rejected(r):
+            log.warning("Telegram rechazó el HTML (%s); reenvío en texto plano", r.text[:200])
+            for piece in telegram_format.split_plain(telegram_format.html_to_plain(body)):
+                rq.post(f"{API}/sendMessage", timeout=30, json={"chat_id": chat, "text": piece})
 
 
 MEDIA_RE = re.compile(
@@ -299,7 +314,9 @@ def handle_chat(chat, text):
 
 def main():
     _restore()
-    _connect_default_mcps()
+    # in the background: a down MCP can take ~45 s per server and must not delay the polling
+    # (bridge=None is already a valid state: the agent just runs without MCP tools until ready)
+    threading.Thread(target=_connect_default_mcps, daemon=True).start()
     me = rq.get(f"{API}/getMe", timeout=15).json()["result"]["username"]
     print(f"bot @{me} escuchando (user permitido: {ALLOWED})")
     offset = None

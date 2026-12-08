@@ -70,7 +70,7 @@ def test_web_sin_default_ni_seleccion_no_abre_bridge(tmp_path, monkeypatch):
 def _bot(monkeypatch):
     monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "x")
     monkeypatch.setenv("TELEGRAM_ALLOWED_USER", "1")
-    sys.modules.pop("telegram_bot", None)
+    monkeypatch.delitem(sys.modules, "telegram_bot", raising=False)  # restored at teardown
     import telegram_bot
     return telegram_bot
 
@@ -100,3 +100,60 @@ def test_bot_fallo_de_conexion_no_tumba_el_arranque(monkeypatch):
     monkeypatch.setitem(bot.state, "bridge", None)
     bot._connect_default_mcps()
     assert bot.state["bridge"] is None
+
+
+def test_bot_no_pisa_seleccion_cambiada_mientras_conectaba(monkeypatch):
+    bot = _bot(monkeypatch)
+    closed = []
+
+    class FakeBridge:
+        connected, specs, errors = [], [], {}
+
+        def __init__(self, servers):
+            bot.state["mcps"].add("otro")  # /mcp toggled while we were connecting
+
+        def close(self):
+            closed.append(True)
+
+    monkeypatch.setattr(mcp_bridge, "MCPBridge", FakeBridge)
+    monkeypatch.setitem(bot.state, "mcps", {"a"})
+    monkeypatch.setitem(bot.state, "bridge", None)
+    bot._connect_default_mcps()
+    assert bot.state["bridge"] is None and closed
+
+
+class _Resp:
+    def __init__(self, ok=True, data=None, bad_json=False):
+        self.ok, self._data, self._bad, self.text = ok, data, bad_json, "t"
+
+    def json(self):
+        if self._bad:
+            raise ValueError("no json")
+        return self._data
+
+
+def test_send_respuesta_no_json_cae_a_texto_plano(monkeypatch):
+    bot = _bot(monkeypatch)
+    calls = []
+
+    def fake_post(url, **kw):
+        calls.append(kw["json"])
+        return _Resp(bad_json=True)
+
+    monkeypatch.setattr(bot.rq, "post", fake_post)
+    bot.send(1, "**hola**")
+    assert [c.get("parse_mode") for c in calls] == ["HTML", None]
+    assert calls[1]["text"] == "hola"
+
+
+def test_send_texto_enorme_nunca_supera_4096(monkeypatch):
+    bot = _bot(monkeypatch)
+    calls = []
+
+    def fake_post(url, **kw):
+        calls.append(kw["json"])
+        return _Resp(ok=True, data={"ok": True})
+
+    monkeypatch.setattr(bot.rq, "post", fake_post)
+    bot.send(1, "<" * 3500)
+    assert len(calls) > 1 and all(len(c["text"]) <= 4096 for c in calls)

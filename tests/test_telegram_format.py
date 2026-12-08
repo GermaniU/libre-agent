@@ -100,3 +100,48 @@ def test_split_texto_corto_no_parte():
 
 def test_plain_fallback():
     assert tf.html_to_plain("<b>a&amp;b</b> <i>c</i>") == "a&b c"
+
+
+def _roundtrip(src):
+    chunks = tf.html_chunks(src)
+    assert all(len(c) <= 4096 for c in chunks)
+    return chunks, "".join(tf.html_to_plain(c) for c in chunks)
+
+
+def test_html_chunks_escape_que_expande_no_pasa_4096():
+    chunks, plain = _roundtrip("<" * 3500)  # 3500 md chars -> 14000 html chars
+    assert len(chunks) > 1
+    assert plain == "<" * 3500
+
+
+def test_html_chunks_ampersands_y_parrafos_no_pierden_texto():
+    chunks, plain = _roundtrip("&" * 9000)
+    assert plain == "&" * 9000
+    paras = "\n\n".join("&" + str(i) * 300 + "<" for i in range(40))
+    chunks, plain = _roundtrip(paras)
+    assert plain.replace("\n", "") == paras.replace("\n", "")
+
+
+def test_html_chunks_codigo_largo_sigue_cerrado():
+    chunks, _ = _roundtrip("```\n" + "<>&\n" * 3000 + "```")
+    assert all(c.count("<pre>") == c.count("</pre>") for c in chunks)
+
+
+def test_split_plain_no_trunca():
+    text = "\n".join("x" * 100 for _ in range(100))
+    parts = tf.split_plain(text, 1000)
+    assert all(len(p) <= 1000 for p in parts)
+    assert "".join(parts).replace("\n", "") == text.replace("\n", "")
+    assert tf.split_plain("a" * 5000, 4096) == ["a" * 4096, "a" * 904]
+
+
+def test_tabla_no_parte_pipe_dentro_de_codigo():
+    out = tf.md_to_telegram_html("| k | v |\n|---|---|\n| x | `a|b` |")
+    assert "<code>a|b</code>" in out
+    assert "<b>x</b>" in out
+
+
+def test_tabla_pipe_escapado():
+    out = tf.md_to_telegram_html("| k | v |\n|---|---|\n| x | a\\|b |")
+    assert "v: a|b" in out
+    assert "\\" not in out
