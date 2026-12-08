@@ -15,8 +15,13 @@ Repository = "https://github.com/GermaniU/libre-agent"
 [project.optional-dependencies]
 dev = ["pytest>=8", "ruff>=0.6"]
 
-[tool.setuptools.packages.find]
-exclude = ["web", "evals", "design", "skills", "prompts"]
+[tool.setuptools]
+# The app is a set of top-level modules; no packages (keeps tests/docs/web out of site-packages).
+packages = []
+py-modules = [
+  "agent", "api", "app", "clients", "config", "mcp_bridge", "memory", "prompts",
+  "skills", "store", "telegram_bot", "tools", "trace",
+]
 
 [tool.setuptools.dynamic]
 dependencies = { file = ["requirements.txt"] }
