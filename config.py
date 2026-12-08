@@ -66,3 +66,6 @@ MCP_TOOL_DESC_MAX = int(os.getenv("MCP_TOOL_DESC_MAX", "900"))
 # memoria de una). Coma-separado, override por env.
 MCP_TOOLS_HIDDEN = {s.strip() for s in os.getenv(
     "MCP_TOOLS_HIDDEN", "memory_export,memory_import").split(",") if s.strip()}
+# MCP servers (names from mcp.json) active by default when the client selects none:
+# the web chat with no MCP ticked and the Telegram bot at startup. Unset/empty = none.
+MCP_DEFAULT = [s.strip() for s in os.getenv("MCP_DEFAULT", "").split(",") if s.strip()]

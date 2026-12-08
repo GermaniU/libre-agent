@@ -410,9 +410,10 @@ def chat(req: ChatRequest):
 
         # the selected MCPs, from the process-wide pool (connections outlive the turn)
         bridge = None
-        if req.mcp_servers:
+        servers = req.mcp_servers or config.MCP_DEFAULT
+        if servers:
             try:
-                bridge = mcp_bridge.pooled(req.mcp_servers)
+                bridge = mcp_bridge.pooled(servers)
             except Exception as e:
                 yield _event("warning", {"text": f"MCP: {e}"})
             else:
