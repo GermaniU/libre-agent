@@ -1191,7 +1191,7 @@ function renderPlusMenu(isIncog) {
     <button class="la-menu-item" role="menuitem" data-action="captureScreen" ${canCapture ? '' : 'disabled aria-disabled="true"'} title="${canCapture ? 'Capturar una ventana o pestaña y adjuntarla' : 'Tu navegador no permite capturar la pantalla'}">${cIcon('camera', 16)}<span class="la-mi-label">Captura</span></button>
     <div class="la-menu-sep" role="separator"></div>
     <div class="la-sub-wrap">
-      <button class="la-menu-item" role="menuitem" aria-haspopup="menu" aria-expanded="${!!state.plusSub}" data-action="togglePlusSub">${cIcon('wrench', 16)}<span class="la-mi-label">Herramientas<span class="la-mi-sub">Ámbitos seleccionados: ${scopesOn}</span></span>${cIcon('right', 14)}</button>
+      <button class="la-menu-item" role="menuitem" aria-haspopup="menu" aria-expanded="${!!state.plusSub}" data-action="togglePlusSub" title="Tools locales de este chat; los MCP activos en Memoria/MCP se ofrecen aparte aunque las apagues">${cIcon('wrench', 16)}<span class="la-mi-label">Herramientas<span class="la-mi-sub">Ámbitos seleccionados: ${scopesOn}</span></span>${cIcon('right', 14)}</button>
       ${state.plusSub ? `<div class="la-sub-menu" role="menu" aria-label="Herramientas">${TOOL_SCOPES.map(k => capItem(k, true)).join('')}</div>` : ''}
     </div>
     ${capItem('web')}

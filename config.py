@@ -33,7 +33,7 @@ COMFYUI_URL = os.getenv("COMFYUI_URL", "http://localhost:8188")
 MEMORY_MCP_SERVER = os.getenv("MEMORY_MCP_SERVER", "mcp-memory")
 # Optional extra OpenAI-compatible backend (e.g. llama.cpp's llama-server). Its models are
 # listed alongside ollama's and chatted with via /v1/chat/completions. Empty = disabled.
-LLAMACPP_URL = os.getenv("LLAMACPP_URL", "http://localhost:8080/v1")
+LLAMACPP_URL = os.getenv("LLAMACPP_URL", "").strip()
 # Human label for that backend in the UI ("MLX", "llama.cpp", …). Empty = inferred per model
 # (ids containing "mlx" -> "MLX", otherwise "OpenAI-compat").
 BACKEND_LABEL = os.getenv("BACKEND_LABEL", "").strip()
@@ -86,6 +86,8 @@ MEMORY_BACKEND = (os.getenv("MEMORY_BACKEND", "file" if PROFILE_DIR else "mcp").
                   or "mcp")
 MEMORY_DIR = os.path.expanduser(os.getenv(
     "MEMORY_DIR", os.path.join(PROFILE_DIR, "memories") if PROFILE_DIR else "").strip())
+# Max response tokens the Telegram bot requests (translated to options.num_predict).
+TELEGRAM_MAX_TOKENS = int(os.getenv("TELEGRAM_MAX_TOKENS", "8192"))
 # Char budgets per file (Hermes defaults). Writes that would exceed them are refused.
 MEMORY_CHAR_LIMIT = int(os.getenv("MEMORY_CHAR_LIMIT", "2200"))
 USER_CHAR_LIMIT = int(os.getenv("USER_CHAR_LIMIT", "1375"))

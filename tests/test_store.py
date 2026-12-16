@@ -1,4 +1,8 @@
 """Round-trip de persistencia de sesiones (store.py) contra una DB temporal."""
+import pytest
+from fastapi.testclient import TestClient
+
+import api
 import store
 
 
@@ -78,3 +82,58 @@ def test_delete_all_sessions_todos(tmp_path, monkeypatch):
     deleted = store.delete_all_sessions("all")
     assert deleted == 2
     assert store.load_sessions() == {}
+
+
+def _three_sessions(tmp_path, monkeypatch):
+    _tmp_db(tmp_path, monkeypatch)
+    store.save_session("Chat 1", {"messages": [], "channel": "web"})
+    store.save_session("Viejo", {"messages": []})  # sin channel -> web
+    store.save_session("Telegram", {"messages": [], "channel": "telegram"})
+
+
+def test_delete_all_sessions_canal_ausente_o_vacio_es_web(tmp_path, monkeypatch):
+    _three_sessions(tmp_path, monkeypatch)
+    assert store.delete_all_sessions(None) == 2
+    assert list(store.load_sessions()) == ["Telegram"]
+    _three_sessions(tmp_path, monkeypatch)
+    assert store.delete_all_sessions("") == 2
+    assert list(store.load_sessions()) == ["Telegram"]
+
+
+def test_delete_all_sessions_canal_desconocido_es_error(tmp_path, monkeypatch):
+    _three_sessions(tmp_path, monkeypatch)
+    with pytest.raises(ValueError):
+        store.delete_all_sessions("foo")
+    assert len(store.load_sessions()) == 3
+
+
+def test_api_delete_sessions_sin_canal_borra_solo_web(tmp_path, monkeypatch):
+    _three_sessions(tmp_path, monkeypatch)
+    client = TestClient(api.app)
+    r = client.delete("/api/sessions")
+    assert r.status_code == 200 and r.json()["deleted"] == 2
+    assert list(store.load_sessions()) == ["Telegram"]
+
+
+def test_api_delete_sessions_canal_vacio_es_web(tmp_path, monkeypatch):
+    _three_sessions(tmp_path, monkeypatch)
+    client = TestClient(api.app)
+    r = client.delete("/api/sessions", params={"channel": ""})
+    assert r.status_code == 200 and r.json()["deleted"] == 2
+    assert list(store.load_sessions()) == ["Telegram"]
+
+
+def test_api_delete_sessions_all_borra_todo(tmp_path, monkeypatch):
+    _three_sessions(tmp_path, monkeypatch)
+    client = TestClient(api.app)
+    r = client.delete("/api/sessions", params={"channel": "all"})
+    assert r.status_code == 200 and r.json()["deleted"] == 3
+    assert store.load_sessions() == {}
+
+
+def test_api_delete_sessions_canal_desconocido_400(tmp_path, monkeypatch):
+    _three_sessions(tmp_path, monkeypatch)
+    client = TestClient(api.app)
+    r = client.delete("/api/sessions", params={"channel": "foo"})
+    assert r.status_code == 400
+    assert len(store.load_sessions()) == 3

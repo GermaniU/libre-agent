@@ -64,6 +64,20 @@ def _bridge():
         return b
 
 
+def reset_profile(profile_name):
+    """Drop (and close) every cached memory bridge of one profile (rename/delete)."""
+    with _bridge_lock:
+        keys = [k for k in _bridges if isinstance(k, tuple) and k[0] == profile_name]
+        dropped = [_bridges.pop(k) for k in keys]
+    for b in dropped:
+        if b is not None:
+            try:
+                b.close()
+            except Exception:
+                log.debug("error closing memory bridge for profile %r", profile_name,
+                          exc_info=True)
+
+
 def is_file_backend():
     """True when memory lives in Hermes-style MEMORY.md/USER.md files (no MCP, no network)."""
     return config.MEMORY_BACKEND == "file"

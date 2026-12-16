@@ -82,6 +82,19 @@ def test_verify_flags_chapter_refs_without_reading(monkeypatch):
     assert verify.check("Lo explica en el cap. 12.", _calls("12. Si quieres ser mejor...")) == []
 
 
+def test_verify_ignores_technical_tokens_with_roman_like_prefix(monkeypatch):
+    monkeypatch.setattr(config, "VERIFY_AUTHORS", "")
+    reply = ("Los certificados X.509 se validan con la CA; según TLS1.2, I.e. la versión "
+             "vigente.")
+    assert verify.check(reply, []) == []
+
+
+def test_verify_still_flags_roman_section_refs_in_prose(monkeypatch):
+    monkeypatch.setattr(config, "VERIFY_AUTHORS", "")
+    issues = verify.check("Está en Enquiridión I.36 y en II.4.", [])
+    assert issues and "I.36" in issues[0] and "II.4" in issues[0]
+
+
 def test_verify_ignores_proposals_echoes_and_emphasis(monkeypatch):
     monkeypatch.setattr(config, "VERIFY_AUTHORS", "")
     assert verify.check("Buen punto. ¿Leemos el cap. 1 o prefieres el 5?", []) == []

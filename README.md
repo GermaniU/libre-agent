@@ -162,6 +162,8 @@ Se edita a mano o **todo desde la UI** (**Config → MCPs**):
   con valores) — así se configura cualquier MCP, no solo los casos simples.
 - **Activar por chat**: un toggle decide si sus tools se ofrecen al modelo. Ojo: cada MCP
   suma sus tools al prompt — activa pocos (ver [perf](docs/llama-cpp.md)).
+- **Tools locales vs MCP**: apagar las píldoras de tools locales (`use_tools: false`) no
+  desactiva los MCP elegidos: sus tools se siguen ofreciendo al modelo.
 
 Ver `mcp.json.example`. El `mcp.json` está **git-ignored** (puede llevar claves en `env`).
 

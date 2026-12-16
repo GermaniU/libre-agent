@@ -86,28 +86,49 @@ def delete_session(name):
         log.warning("could not delete session %r", name, exc_info=True)
 
 
-def delete_all_sessions(channel=None):
-    """Deletes all saved sessions, or only those matching ``channel`` ('web' / 'telegram').
+def normalize_channel(channel=None):
+    """Missing/empty channel = 'web'; only 'all' means every channel. Unknown raises ValueError."""
+    ch = str(channel or "").strip().lower() or "web"
+    if ch not in ("web", "telegram", "all"):
+        raise ValueError(f"Canal desconocido: {channel!r}")
+    return ch
 
-    Returns the number of deleted sessions. Missing/unknown channel defaults to 'web',
-    matching the SPA's grouping rule.
-    """
+
+def _session_channel(raw):
+    try:
+        ch = json.loads(raw).get("channel")
+    except Exception:
+        ch = None
+    return "telegram" if ch == "telegram" else "web"
+
+
+def session_names(channel=None):
+    """Names of the sessions a delete_all_sessions(channel) would remove."""
+    ch = normalize_channel(channel)
     try:
         with _lock, _conn() as c:
-            if not channel or channel == "all":
+            rows = c.execute("SELECT name, data FROM sessions").fetchall()
+    except Exception:
+        log.warning("could not list sessions (channel=%r)", channel, exc_info=True)
+        return []
+    return [name for name, raw in rows if ch == "all" or _session_channel(raw) == ch]
+
+
+def delete_all_sessions(channel=None):
+    """Deletes all saved sessions ('all'), or only those of ``channel`` ('web' / 'telegram').
+
+    Returns the number of deleted sessions. Missing/empty channel means 'web', matching the
+    SPA's grouping rule; an unknown channel raises ValueError.
+    """
+    ch = normalize_channel(channel)
+    try:
+        with _lock, _conn() as c:
+            if ch == "all":
                 cur = c.execute("DELETE FROM sessions")
                 c.commit()
                 return cur.rowcount or 0
             rows = c.execute("SELECT name, data FROM sessions").fetchall()
-            targets = []
-            for name, raw in rows:
-                try:
-                    ch = json.loads(raw).get("channel")
-                except Exception:
-                    ch = None
-                norm = "telegram" if ch == "telegram" else "web"
-                if norm == channel:
-                    targets.append(name)
+            targets = [name for name, raw in rows if _session_channel(raw) == ch]
             if targets:
                 placeholders = ",".join("?" for _ in targets)
                 c.execute(f"DELETE FROM sessions WHERE name IN ({placeholders})", targets)

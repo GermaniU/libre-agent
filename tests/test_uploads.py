@@ -148,6 +148,29 @@ def test_adjuntos_aislados_por_perfil(client):
                       headers={"X-LocalAgent-Profile": ""}).status_code == 200
 
 
+def test_borrar_sesion_purga_sus_adjuntos(client):
+    _up(client, "a.txt", b"privado", session="Chat 1")
+    sdir = os.path.join(_udir(), "Chat_1")
+    assert os.path.isdir(sdir)
+    assert client.delete("/api/sessions/Chat 1").status_code == 200
+    assert not os.path.exists(sdir)
+
+
+def test_borrar_todas_purga_adjuntos_de_las_sesiones_borradas(client):
+    _up(client, "a.txt", b"uno", session="S1")
+    _up(client, "b.txt", b"dos", session="S2")
+    _up(client, "t.txt", b"tres", session="TG")
+    with profiles.use("alfa"):
+        store.save_session("S1", {"messages": [], "channel": "web"})
+        store.save_session("S2", {"messages": [], "channel": "web"})
+        store.save_session("TG", {"messages": [], "channel": "telegram"})
+    r = client.delete("/api/sessions", params={"channel": "web"})
+    assert r.status_code == 200 and r.json()["deleted"] == 2
+    assert not os.path.exists(os.path.join(_udir(), "S1"))
+    assert not os.path.exists(os.path.join(_udir(), "S2"))
+    assert os.path.isdir(os.path.join(_udir(), "TG"))
+
+
 def test_incognito_va_a_tmp_y_se_purga(client, tmp_path):
     meta = _up(client, "x.txt", b"efimero", session="Incógnito 1", incognito="true").json()
     with profiles.use("alfa"):

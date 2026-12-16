@@ -14,8 +14,10 @@ import config
 SOURCE_TOOLS = {"vault_read", "vault_find", "read_file", "web_fetch"}
 
 _QUOTE_RE = re.compile(r"[«“\"]([^«»“”\"]{25,600})[»”\"]")
-_REF_RE = re.compile(r"\b(?:cap(?:[ií]tulo|\.)?\s*\d{1,3}|chapter\s+\d{1,3}|[IVXL]{1,6}\.\d{1,3})\b",
-                     re.IGNORECASE)
+# Roman refs only take 1-2 digit sections so technical tokens like X.509 don't match.
+_REF_RE = re.compile(
+    r"\b(?:cap(?:[ií]tulo|\.)?\s*\d{1,3}|chapter\s+\d{1,3}|[IVXL]{1,6}\.\d{1,2}(?!\d))\b",
+    re.IGNORECASE)
 
 
 def _fold(s):

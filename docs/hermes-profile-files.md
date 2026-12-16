@@ -47,7 +47,7 @@ export VAULT_DIR="$HOME/vault" VAULT_DAILY_DIR="" VAULT_ALLOW="Libros,Estudio"
 export TOOLS_ALLOWED="vault_read,vault_list_dir,get_current_datetime,memory_add"
 export LLAMACPP_URL="http://127.0.0.1:8080/v1"   # llama-server, mlx_vlm.server u otro OpenAI-compatible
 export DEFAULT_MODEL="mi-modelo"
-cd ~/Sites/libre-agent && ./.venv/bin/uvicorn api:app --host 127.0.0.1 --port 8586
+cd /ruta/a/libre-agent && ./.venv/bin/uvicorn api:app --host 127.0.0.1 --port 8586
 ```
 
 Usa `--host 127.0.0.1` si el perfil lee notas personales: `0.0.0.0` expone la API (y lo que el modelo puede leer) a toda la LAN.
