@@ -33,7 +33,10 @@ mismo núcleo.
 
 ## 2. Arquitectura
 
-Dos **gateways** (UI web y bot) hablan con un **núcleo** compartido. El núcleo delega en
+> Detalle con el tráfico real de un turno (qué JSON recibe el modelo en cada ronda, dónde termina
+> el LLM y empieza el harness, y los parámetros de inferencia): [`ARQUITECTURA.md`](ARQUITECTURA.md).
+
+Los **gateways** (UI web, bot de Telegram y la UI clásica en Streamlit) hablan con un **núcleo** compartido. El núcleo delega en
 ollama para el razonamiento, en las tools locales y el puente MCP para las acciones, y en
 la capa de memoria para el contexto persistente.
 
