@@ -1292,7 +1292,7 @@ function renderAdvanced() {
             <span style="display:block;font-size:13px;font-weight:500;color:var(--tx2);margin-bottom:6px">Máx. tokens</span>
             <input data-input="maxtok" type="number" value="${state.maxTok}" style="width:100%;height:36px;border:1px solid var(--bd);border-radius:9px;background:var(--bg2);color:var(--tx);font-family:'IBM Plex Mono',monospace;font-size:13px;padding:0 10px">
           </label>
-          <label style="display:block" title="Ventana de contexto (num_ctx): cuánta conversación y resultados de tools recuerda el modelo en una sola llamada. Más contexto = más memoria pero más VRAM.">
+          <label style="display:block" title="Ventana de contexto: cuánta conversación y resultados de tools recuerda el modelo en una sola llamada. Con Ollama se envía como num_ctx (más contexto = más memoria pero más VRAM). Con MLX/llama.cpp el límite lo aplica LocalAgent recortando el historial más antiguo antes de cada llamada; «Auto» usa DEFAULT_CTX (32k por defecto).">
             <span style="display:block;font-size:13px;font-weight:500;color:var(--tx2);margin-bottom:6px">Contexto</span>
             <select data-input="ctx" style="width:100%;height:36px;border:1px solid var(--bd);border-radius:9px;background:var(--bg2);color:var(--tx);font-family:'IBM Plex Mono',monospace;font-size:13px;padding:0 8px">
               ${['auto', '4k', '8k', '16k', '32k', '64k', '128k'].map(v => {
@@ -4184,6 +4184,7 @@ function handleEvent(ev, sess, aiIdx, name) {
     m.error = true;
   } else if (ev.type === 'warning') {
     console.warn(ev.text);
+    showToast(ev.text || 'Aviso', 3500);
   }
   // throttled updates; during streaming, patch ONLY the live nodes (no full re-render → no flicker)
   if (!state._raf) {

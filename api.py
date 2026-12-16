@@ -981,6 +981,8 @@ def chat(req: ChatRequest):
                     yield _event("tool_result", {"name": ev["name"], "result": ev["result"]})
                 elif t == "error":
                     yield _event("error", {"text": ev["text"]})
+                elif t == "warning":
+                    yield _event("warning", {"text": ev["text"]})
                 elif t == "done":
                     reply, calls_log, usage = ev["reply"], ev["calls"], ev["usage"]
                     meta, saved_facts, err_msg = ev["meta"], ev["saved_facts"], ev["error"]
