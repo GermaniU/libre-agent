@@ -12,12 +12,21 @@ import time
 
 log = logging.getLogger("localagent.store")
 
-DB = os.path.join(os.path.dirname(os.path.abspath(__file__)), "localagent.db")
+# LOCALAGENT_DB lets each profile keep its own sessions (e.g. inside the profile folder).
+DB = os.path.expanduser(os.getenv("LOCALAGENT_DB", "").strip()) or os.path.join(
+    os.path.dirname(os.path.abspath(__file__)), "localagent.db")
 _lock = threading.Lock()
 
 
+def db_path():
+    """sessions.db of the active profile, else DB (legacy / LOCALAGENT_DB)."""
+    import profiles
+    p = profiles.current()
+    return p.path("sessions.db") if p else DB
+
+
 def _conn():
-    c = sqlite3.connect(DB, check_same_thread=False, timeout=10)
+    c = sqlite3.connect(db_path(), check_same_thread=False, timeout=10)
     c.execute("CREATE TABLE IF NOT EXISTS sessions "
               "(name TEXT PRIMARY KEY, data TEXT, updated REAL)")
     return c
@@ -29,7 +38,7 @@ def load_sessions():
         with _lock, _conn() as c:
             rows = c.execute("SELECT name, data FROM sessions ORDER BY updated").fetchall()
     except Exception:
-        log.warning("could not load sessions from %s", DB, exc_info=True)
+        log.warning("could not load sessions from %s", db_path(), exc_info=True)
         return {}
     out = {}
     for name, data in rows:
@@ -46,7 +55,7 @@ def load_session(name):
         with _lock, _conn() as c:
             row = c.execute("SELECT data FROM sessions WHERE name=?", (name,)).fetchone()
     except Exception:
-        log.warning("could not load session %r from %s", name, DB, exc_info=True)
+        log.warning("could not load session %r from %s", name, db_path(), exc_info=True)
         return None
     if not row:
         return None
@@ -75,6 +84,38 @@ def delete_session(name):
             c.commit()
     except Exception:
         log.warning("could not delete session %r", name, exc_info=True)
+
+
+def delete_all_sessions(channel=None):
+    """Deletes all saved sessions, or only those matching ``channel`` ('web' / 'telegram').
+
+    Returns the number of deleted sessions. Missing/unknown channel defaults to 'web',
+    matching the SPA's grouping rule.
+    """
+    try:
+        with _lock, _conn() as c:
+            if not channel or channel == "all":
+                cur = c.execute("DELETE FROM sessions")
+                c.commit()
+                return cur.rowcount or 0
+            rows = c.execute("SELECT name, data FROM sessions").fetchall()
+            targets = []
+            for name, raw in rows:
+                try:
+                    ch = json.loads(raw).get("channel")
+                except Exception:
+                    ch = None
+                norm = "telegram" if ch == "telegram" else "web"
+                if norm == channel:
+                    targets.append(name)
+            if targets:
+                placeholders = ",".join("?" for _ in targets)
+                c.execute(f"DELETE FROM sessions WHERE name IN ({placeholders})", targets)
+                c.commit()
+            return len(targets)
+    except Exception:
+        log.warning("could not delete sessions (channel=%r)", channel, exc_info=True)
+        return 0
 
 
 def rename_session(old, new):

@@ -1,3 +1,8 @@
-Resume la siguiente conversación conservando decisiones, datos concretos, preferencias del usuario y el contexto necesario para continuar. Sé conciso pero no pierdas info importante. No inventes.
+Resume la siguiente conversación conservando:
+- Decisiones tomadas y restricciones activas del usuario.
+- Rutas exactas de archivos, nombres de símbolos, comandos y resultados clave de tools.
+- Errores o pendientes abiertos para continuar sin perder el hilo.
+
+Sé conciso, responde en español (LatAm neutro) y no inventes datos que no estén en el historial.
 
 {conversation}

@@ -168,3 +168,118 @@ def test_max_rounds_por_defecto_sale_de_config(ollama_only, executed, monkeypatc
     assert reply == "respuesta final"
     assert usage["rounds"] == 2
     assert "tools" not in payloads[-1]
+
+
+def _sse_lines(chunks, usage=None):
+    lines = []
+    for delta in chunks:
+        lines.append("data: " + _dumps({"choices": [{"delta": delta}]}))
+    if usage:
+        lines.append("data: " + _dumps({"choices": [], "usage": usage}))
+    lines.append("data: [DONE]")
+    return lines
+
+
+def test_openai_stream_final_round_xml_tool_call_triggers_synthesis_fallback(executed, monkeypatch):
+    payloads = []
+    monkeypatch.setattr(clients, "_openai_models", {"m": "http://x/v1"})
+    responses = iter([
+        _Resp(lines=_sse_lines(
+            [{"tool_calls": [{"index": 0, "function": {"name": "web_search", "arguments": '{"query":"rce"}'}}]}],
+            {"total_tokens": 10, "completion_tokens": 5},
+        )),
+        # Final round (no tools offered) still emits raw Qwen3.5 XML tool_call
+        _Resp(lines=_sse_lines(
+            [{"content": "<tool_call> <function=web_fetch> "},
+             {"content": "<parameter=url> https://example.com </parameter> </function> </tool_call>"}],
+            {"total_tokens": 20, "completion_tokens": 12},
+        )),
+        # Clean tool-free fallback pass synthesizes the answer
+        _Resp(lines=_sse_lines(
+            [{"content": "Hallazgo: "}, {"content": "CVE-2025-55182 es crítico."}],
+            {"total_tokens": 30, "completion_tokens": 8},
+        )),
+    ])
+
+    def fake_post(url, json=None, **kw):
+        payloads.append(json)
+        return next(responses)
+
+    monkeypatch.setattr(clients.requests, "post", fake_post)
+    events = list(clients.chat_stream_with_tools(
+        "m", [{"role": "user", "content": "investiga"}], max_rounds=2))
+    tokens = "".join(pl for kind, pl in events if kind == "token")
+    kind, done = events[-1]
+    assert kind == "done"
+    assert done["reply"] == "Hallazgo: CVE-2025-55182 es crítico."
+    assert "<tool_call>" not in tokens
+    assert tokens == "Hallazgo: CVE-2025-55182 es crítico."
+    assert len(executed) == 1
+    assert done["usage"]["rounds"] == 3
+    # Round 2 received the synthesis nudge; fallback pass had zero tool/tool_calls turns
+    assert "límite de rondas" in payloads[1]["messages"][-1]["content"]
+    assert all(m["role"] != "tool" and "tool_calls" not in m for m in payloads[2]["messages"])
+
+
+def test_openai_call_final_round_xml_tool_call_triggers_synthesis_fallback(executed, monkeypatch):
+    payloads = []
+    monkeypatch.setattr(clients, "_openai_models", {"m": "http://x/v1"})
+    call = [{"function": {"name": "web_search", "arguments": _dumps({"query": "rce"})}}]
+    xml = "<tool_call><function=web_fetch><parameter=url>https://a</parameter></function></tool_call>"
+    monkeypatch.setattr(clients.requests, "post", _openai_post(
+        [_openai_body(tool_calls=call), _openai_body(xml), _openai_body("Síntesis final.")],
+        payloads,
+    ))
+    reply, _, usage = clients.chat_with_tools(
+        "m", [{"role": "user", "content": "investiga"}], max_rounds=2)
+    assert reply == "Síntesis final."
+    assert usage["rounds"] == 3
+    assert all(m["role"] != "tool" and "tool_calls" not in m for m in payloads[2]["messages"])
+
+
+def test_ollama_final_round_xml_triggers_synthesis_fallback(ollama_only, executed, monkeypatch):
+    payloads = []
+    xml = "<tool_call><function=web_fetch><parameter=url>https://a</parameter></function></tool_call>"
+    bodies = iter([
+        {"message": {"role": "assistant", "content": "",
+                     "tool_calls": [{"function": {"name": "list_dir", "arguments": {"path": "."}}}]}},
+        {"message": {"role": "assistant", "content": xml}},
+        {"message": {"role": "assistant", "content": "Resumen ollama."}},
+    ])
+
+    def fake_post(url, json=None, **kw):
+        payloads.append(json)
+        return _Resp(next(bodies))
+
+    monkeypatch.setattr(clients.requests, "post", fake_post)
+    reply, _, usage = clients.chat_with_tools(
+        "m", [{"role": "user", "content": "hi"}], max_rounds=2)
+    assert reply == "Resumen ollama."
+    assert usage["rounds"] == 3
+    assert all(m["role"] != "tool" and "tool_calls" not in m for m in payloads[2]["messages"])
+
+
+def test_ollama_stream_final_round_xml_triggers_synthesis_fallback(ollama_only, executed, monkeypatch):
+    payloads = []
+    xml = "<tool_call><function=web_fetch><parameter=url>https://a</parameter></function></tool_call>"
+    streams = iter([
+        [_dumps({"message": {"role": "assistant", "content": "",
+                             "tool_calls": [{"function": {"name": "list_dir", "arguments": {"path": "."}}}]},
+                 "done": True})],
+        [_dumps({"message": {"role": "assistant", "content": xml}, "done": True})],
+        [_dumps({"message": {"role": "assistant", "content": "Resumen stream."}, "done": True})],
+    ])
+
+    def fake_post(url, json=None, **kw):
+        payloads.append(json)
+        return _Resp(lines=next(streams))
+
+    monkeypatch.setattr(clients.requests, "post", fake_post)
+    events = list(clients.chat_stream_with_tools(
+        "m", [{"role": "user", "content": "hi"}], max_rounds=2))
+    tokens = "".join(pl for kind, pl in events if kind == "token")
+    kind, done = events[-1]
+    assert kind == "done"
+    assert done["reply"] == "Resumen stream."
+    assert tokens == "Resumen stream."
+    assert done["usage"]["rounds"] == 3

@@ -43,6 +43,8 @@ prácticas.
 - 📄 **[Leer en GitHub (markdown)](docs/como-funciona.md)** — se lee directo, sin descargar nada.
 - 🖥️ **[Versión interactiva (HTML)](docs/como-funciona.html)** — misma info con acordeón y
   nav; descárgala y ábrela en el navegador (GitHub no renderiza HTML, muestra el fuente).
+- 🔬 **[Arquitectura: LLM, harness y gateways](docs/ARQUITECTURA.md)** — dónde empieza y termina
+  cada capa, el payload real que recibe el modelo en cada ronda y los parámetros de inferencia.
 - 🦙 **[Backend llama.cpp](docs/llama-cpp.md)** — correr modelos con MTP / cuantizaciones
   exóticas (ej. Qwen3.6-35B-A3B) además de ollama.
 

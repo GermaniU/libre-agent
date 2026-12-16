@@ -58,3 +58,23 @@ def test_load_session_corrupta_es_none(tmp_path, monkeypatch):
     with store._conn() as c:
         c.execute("INSERT INTO sessions (name, data, updated) VALUES ('rota', '{no json', 0)")
     assert store.load_session("rota") is None
+
+
+def test_delete_all_sessions_por_canal(tmp_path, monkeypatch):
+    _tmp_db(tmp_path, monkeypatch)
+    store.save_session("Chat 1", {"messages": [], "channel": "web"})
+    store.save_session("Viejo", {"messages": []})  # sin channel -> web
+    store.save_session("Telegram", {"messages": [], "channel": "telegram"})
+    deleted = store.delete_all_sessions("web")
+    assert deleted == 2
+    rem = store.load_sessions()
+    assert list(rem.keys()) == ["Telegram"]
+
+
+def test_delete_all_sessions_todos(tmp_path, monkeypatch):
+    _tmp_db(tmp_path, monkeypatch)
+    store.save_session("Chat 1", {"messages": [], "channel": "web"})
+    store.save_session("Telegram", {"messages": [], "channel": "telegram"})
+    deleted = store.delete_all_sessions("all")
+    assert deleted == 2
+    assert store.load_sessions() == {}

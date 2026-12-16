@@ -19,8 +19,9 @@ dev = ["pytest>=8", "ruff>=0.6"]
 # The app is a set of top-level modules; no packages (keeps tests/docs/web out of site-packages).
 packages = []
 py-modules = [
-  "agent", "api", "app", "clients", "config", "mcp_bridge", "memory", "prompts",
-  "skills", "store", "telegram_bot", "tools", "trace",
+  "agent", "api", "app", "clients", "config", "mcp_bridge", "memory", "profile_files",
+  "profiles", "prompts", "skills", "store", "telegram_bot", "telegram_format", "tools",
+  "trace", "uploads", "verify",
 ]
 
 [tool.setuptools.dynamic]

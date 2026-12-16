@@ -15,6 +15,9 @@ cowork.db
 trace.jsonl
 *.jsonl
 static/*.html
+workspace/
+# adjuntos del compositor (./uploads legacy y <perfil>/uploads)
+uploads/
 
 # personal del usuario — NUNCA commitear (usa los .example / _fallback de base)
 prompts/soul.md
@@ -22,4 +25,5 @@ prompts/soul.md
 # sistema
 .DS_Store
 mcp.json
+!examples/profiles/*/mcp.json
 .pytest_cache/

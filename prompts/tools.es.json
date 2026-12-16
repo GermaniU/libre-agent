@@ -1,4 +1,8 @@
 {
+  "get_current_datetime": {
+    "description": "Devuelve la fecha, hora local y zona horaria actuales. Úsala cuando el usuario pregunte qué día/hora es o use referencias temporales como hoy, ayer o esta semana.",
+    "params": {}
+  },
   "web_search": {
     "description": "Busca en la web (DuckDuckGo). Úsala para info actual o externa al vault.",
     "params": {
@@ -24,9 +28,19 @@
     }
   },
   "vault_read": {
-    "description": "Lee una nota completa del vault por ruta relativa, ej: 'Daily Notes/2026-07-10.md'.",
+    "description": "Lee una nota del vault por ruta relativa, ej: 'Daily Notes/2026-07-10.md'. Las notas largas (libros) vienen por páginas: el pie indica el offset para continuar. Para ir directo a un capítulo o tema usa vault_find.",
     "params": {
-      "path": "Ruta relativa dentro del vault"
+      "path": "Ruta relativa dentro del vault",
+      "offset": "Carácter desde donde leer (default 0)",
+      "max_chars": "Caracteres a devolver, máx 7000 (default 7000)"
+    }
+  },
+  "vault_find": {
+    "description": "Busca dentro de UNA nota del vault y devuelve solo los pasajes relevantes. Úsala para citar: un capítulo numerado ('cap 33', 'capítulo 33', 'chapter 3') o palabras clave ('banquete', 'square', 'dinero').",
+    "params": {
+      "path": "Ruta relativa de la nota (ej. un libro)",
+      "query": "Número de capítulo o palabras a buscar",
+      "max_hits": "Máximo de pasajes (default 4, máx 8)"
     }
   },
   "vault_list_dir": {
@@ -51,20 +65,20 @@
     }
   },
   "make_dir": {
-    "description": "Crea una carpeta (y sus padres) para un proyecto nuevo dentro de C:\\Sites. Úsala al iniciar un proyecto, ej: 'mi-scraper' o 'mi-scraper/src'.",
+    "description": "Crea una carpeta (y sus padres) para un proyecto nuevo dentro del workspace configurado (WORKSPACE_DIR). Úsala al iniciar un proyecto, ej: 'mi-scraper' o 'mi-scraper/src'.",
     "params": {
       "path": "Ruta relativa dentro del workspace"
     }
   },
   "write_file": {
-    "description": "Escribe un archivo de texto (script Python, HTML, requirements.txt, README, config, etc.) dentro de C:\\Sites, creando carpetas padre si faltan. Úsala para materializar el código de un proyecto que el usuario luego ejecuta a mano.",
+    "description": "Escribe un archivo de texto (script Python, HTML, requirements.txt, README, config, etc.) dentro del workspace configurado (WORKSPACE_DIR), creando carpetas padre si faltan. Úsala para materializar el código de un proyecto o archivo nuevo.",
     "params": {
       "path": "Ruta relativa, ej: 'mi-scraper/main.py'",
       "content": "Contenido completo del archivo"
     }
   },
   "read_file": {
-    "description": "Lee el contenido de un archivo de texto del workspace (C:\\Sites). Úsala para revisar lo que escribiste o leer un archivo existente antes de modificarlo. No lee archivos binarios.",
+    "description": "Lee el contenido de un archivo de texto del workspace configurado (WORKSPACE_DIR). Úsala para revisar lo que escribiste o leer un archivo existente antes de modificarlo. No lee archivos binarios.",
     "params": {
       "path": "Ruta relativa dentro del workspace",
       "max_chars": "Máximo de caracteres a devolver (default 10000)"
@@ -80,13 +94,13 @@
     }
   },
   "list_dir": {
-    "description": "Lista el contenido de una carpeta del workspace (C:\\Sites). Úsala para ver qué existe antes de crear o sobrescribir.",
+    "description": "Lista el contenido de una carpeta del workspace configurado (WORKSPACE_DIR). Úsala para ver qué existe antes de crear o sobrescribir.",
     "params": {
       "path": "Ruta relativa (default la raíz del workspace)"
     }
   },
   "run_cmd": {
-    "description": "Ejecuta un comando de shell en el workspace (C:\\Sites) y devuelve su salida (exit code + stdout/stderr). Úsalo para tareas de dev: instalar deps (pip install), correr un script (python x.py), git, ls, etc. Bloquea comandos destructivos. Prefiere comandos no interactivos y de una sola línea.",
+    "description": "Ejecuta un comando de shell en el workspace configurado (WORKSPACE_DIR) y devuelve su salida (exit code + stdout/stderr). Úsalo para tareas de dev: instalar deps, correr un script, git, ls, etc. Bloquea comandos destructivos. Prefiere comandos no interactivos y de una sola línea.",
     "params": {
       "command": "El comando de shell a ejecutar",
       "timeout": "Segundos máx antes de cortar (default 60)"
@@ -96,6 +110,13 @@
     "description": "Carga el procedimiento paso a paso de una skill (procedimiento reutilizable) para seguirlo. Úsalo cuando la tarea encaje con una skill del catálogo del system prompt, en vez de improvisar el procedimiento.",
     "params": {
       "name": "Nombre de la skill (ej: nuevo-proyecto-python)"
+    }
+  },
+  "memory_add": {
+    "description": "Guarda UNA nota breve y duradera en la memoria local del perfil. Úsala SOLO cuando el usuario lo pida explícitamente (\"recuerda que...\", \"anota que...\"). No guardes resúmenes de la conversación ni datos triviales.",
+    "params": {
+      "content": "La nota, en una o dos frases, redactada como hecho (no como orden)",
+      "target": "'user' para datos sobre el usuario (quién es, foco, etapa); 'memory' (default) para notas sobre el proceso de estudio"
     }
   }
 }

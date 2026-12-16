@@ -1,0 +1,21 @@
+# Perfil de ejemplo para LocalAgent multi-perfil.
+# Copia esta carpeta a $LOCALAGENT_HOME/profiles/<nombre>/ (default ~/.localagent).
+# Todas las claves son opcionales: ausente = default global de config.py.
+# Rutas relativas = dentro de la carpeta del perfil; '~' se expande.
+display_name: Demo
+memory_backend: file          # file (memories/MEMORY.md + USER.md) | mcp
+memory_auto_extract: false
+memory_mcp_server: ""         # servidor de mcp.json usado como backend 'mcp'
+tools_allowed:                # null/ausente = sin restricción; [] = ninguna
+  - get_current_datetime
+  - web_search
+  - web_fetch
+  - memory_add
+mcp_default: []               # servidores de mcp.json activos por defecto
+vault_dir: notas              # carpeta de notas (aquí: <perfil>/notas)
+vault_allow: []               # subcarpetas legibles; vacío = todo el vault
+vault_daily_dir: ""
+source_verify: false
+verify_authors: []
+default_ctx: 32768
+max_tool_rounds: 6

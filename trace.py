@@ -11,8 +11,17 @@ import threading
 
 _logger = logging.getLogger("localagent.trace")  # not 'log': this module exports log()
 
-LOG = os.path.join(os.path.dirname(os.path.abspath(__file__)), "trace.jsonl")
+# LOCALAGENT_TRACE lets each profile keep its own trace file.
+LOG = os.path.expanduser(os.getenv("LOCALAGENT_TRACE", "").strip()) or os.path.join(
+    os.path.dirname(os.path.abspath(__file__)), "trace.jsonl")
 _lock = threading.Lock()
+
+
+def path():
+    """trace.jsonl of the active profile, else LOG (legacy / LOCALAGENT_TRACE)."""
+    import profiles
+    p = profiles.current()
+    return p.path("trace.jsonl") if p else LOG
 
 
 def log(event, **fields):
@@ -20,7 +29,7 @@ def log(event, **fields):
     rec = {"ts": datetime.datetime.now().isoformat(timespec="seconds"), "event": event}
     rec.update(fields)
     try:
-        with _lock, open(LOG, "a", encoding="utf-8") as f:
+        with _lock, open(path(), "a", encoding="utf-8") as f:
             f.write(json.dumps(rec, ensure_ascii=False) + "\n")
     except Exception:
         _logger.debug("could not append trace event", exc_info=True)
@@ -29,7 +38,7 @@ def log(event, **fields):
 def recent(n=10):
     """Last n events (list of dicts, oldest to newest)."""
     try:
-        with _lock, open(LOG, encoding="utf-8") as f:
+        with _lock, open(path(), encoding="utf-8") as f:
             lines = f.readlines()[-n:]
         return [json.loads(x) for x in lines if x.strip()]
     except Exception:

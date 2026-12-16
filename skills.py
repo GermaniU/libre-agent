@@ -67,6 +67,6 @@ def catalog():
     if not sk:
         return ""
     return ('\n\n## Skills disponibles (procedimientos reutilizables)\n'
-            'Cuando la tarea encaje con una, invocá `use_skill("nombre")` para traer el paso '
-            'a paso y seguilo. No inventes el procedimiento si hay una skill que lo cubre.\n'
+            'Cuando la tarea encaje con una, invoca `use_skill("nombre")` para traer el paso '
+            'a paso y síguelo. No inventes el procedimiento si hay una skill que lo cubre.\n'
             + "\n".join(f"- **{n}**: {d}" for n, d in sk))

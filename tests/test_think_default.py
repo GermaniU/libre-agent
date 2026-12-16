@@ -34,6 +34,9 @@ def test_think_none_tool_call_then_non_empty_synthesis(monkeypatch):
     payloads = []
 
     class Resp:
+        status_code = 200  # clients._check_response lo lee antes de raise_for_status
+        ok = True
+
         def __init__(self, body):
             self._body = body
 
