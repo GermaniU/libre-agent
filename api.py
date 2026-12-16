@@ -8,6 +8,7 @@ import json
 import logging
 import os
 import re
+import trace
 
 import requests
 from fastapi import Body, FastAPI, File, Form, HTTPException, Response, UploadFile
@@ -24,7 +25,6 @@ import profiles
 import prompts
 import store
 import tools
-import trace
 import uploads
 
 # Entry point: configure logging once (LOG_LEVEL env overrides; default INFO).

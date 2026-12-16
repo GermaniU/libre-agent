@@ -90,6 +90,7 @@ def main():
     sys.path.insert(0, REPO)
     os.chdir(REPO)
     from fastapi.testclient import TestClient
+
     import api
 
     body = {"session": "captura", "message": "¿Qué día es hoy?", "model": "demo-model",

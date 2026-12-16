@@ -99,7 +99,7 @@ def test_tools_allowed_empty_denies_all(monkeypatch):
     monkeypatch.setenv("TOOLS_ALLOWED", "")
     fresh = importlib.reload(config)
     try:
-        assert fresh.TOOLS_ALLOWED == set()
+        assert set() == fresh.TOOLS_ALLOWED
         assert tools.specs_for(None) == []
         assert "no está permitida" in tools.execute("get_current_datetime", {})
     finally:

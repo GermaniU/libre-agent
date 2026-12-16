@@ -57,8 +57,9 @@ def test_model_error_yields_error_and_done(monkeypatch):
 
 
 def test_incognito_skips_memory_and_trace(monkeypatch):
-    import memory
     import trace as trace_mod
+
+    import memory
 
     called = []
     monkeypatch.setattr(memory, "recall", lambda *a, **k: called.append("recall") or ["x"])

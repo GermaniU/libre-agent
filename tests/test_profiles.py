@@ -6,6 +6,7 @@ no real MCP processes (MCPBridge is faked where needed).
 import json
 import os
 import threading
+import trace
 
 import pytest
 import yaml
@@ -17,7 +18,17 @@ import config
 import mcp_bridge
 import profiles
 import store
-import trace
+
+
+def _read(path):
+    with open(path, encoding="utf-8") as f:
+        return f.read()
+
+
+def _write(path, text):
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(text)
+
 
 
 # ---------------------------------------------------------------- helpers
@@ -63,7 +74,7 @@ def test_resolucion_header_query_default_y_legacy(client, monkeypatch):
 def test_legacy_sin_perfil_usa_globals(monkeypatch):
     assert profiles.current() is None
     monkeypatch.setattr(config, "TOOLS_ALLOWED", {"x"})
-    assert config.TOOLS_ALLOWED == {"x"}  # monkeypatched global still wins (no profile)
+    assert {"x"} == config.TOOLS_ALLOWED  # monkeypatched global still wins (no profile)
     assert store.db_path() == store.DB
     assert trace.path() == trace.LOG
     assert mcp_bridge.config_path() == mcp_bridge.CONFIG_PATH
@@ -83,15 +94,15 @@ def test_overrides_desde_profile_yaml():
                        "source_verify": True, "verify_authors": ["Séneca", "Platón"],
                        "default_ctx": 4096, "max_tool_rounds": 3, "workspace_dir": "ws"})
     with profiles.use("est"):
-        assert config.TOOLS_ALLOWED == {"vault_read"}
+        assert {"vault_read"} == config.TOOLS_ALLOWED
         assert config.MCP_DEFAULT == ["diario"]
-        assert config.VAULT_DIR == os.path.expanduser("~/vault")
+        assert os.path.expanduser("~/vault") == config.VAULT_DIR
         assert config.VAULT_ALLOW == ["Libros"]
         assert config.SOURCE_VERIFY is True
         assert config.VERIFY_AUTHORS == "Séneca,Platón"
         assert config.DEFAULT_CTX == 4096 and config.MAX_TOOL_ROUNDS == 3
-        assert config.WORKSPACE_DIR == os.path.join(d, "ws")  # relative = inside the profile
-        assert config.SOUL_PATH == os.path.join(d, "SOUL.md")
+        assert os.path.join(d, "ws") == config.WORKSPACE_DIR  # relative = inside the profile
+        assert os.path.join(d, "SOUL.md") == config.SOUL_PATH
         assert config.MEMORY_BACKEND == "file" and config.MEMORY_AUTO_EXTRACT is False
         assert store.db_path() == os.path.join(d, "sessions.db")
         assert mcp_bridge.config_path() == os.path.join(d, "mcp.json")
@@ -104,7 +115,7 @@ def test_tools_allowed_null_y_vacio():
     with profiles.use("a"):
         assert config.TOOLS_ALLOWED is None
     with profiles.use("b"):
-        assert config.TOOLS_ALLOWED == set()
+        assert set() == config.TOOLS_ALLOWED
 
 
 # ---------------------------------------------------------------- RF2 concurrency
@@ -120,7 +131,7 @@ def test_aislamiento_concurrente_dos_hilos():
                 for i in range(25):
                     barrier.wait()
                     assert agent.load_soul() == soul
-                    assert config.TOOLS_ALLOWED == {tool}
+                    assert {tool} == config.TOOLS_ALLOWED
                     store.save_session("s", {"owner": name, "i": i})
                     trace.log("turn", owner=name)
                     barrier.wait()
@@ -248,8 +259,8 @@ def test_endpoints_mcps_operan_sobre_el_mcp_json_del_perfil(client):
     da, db = mk("a", mcp={}), mk("b", mcp={})
     r = client.post("/api/mcps", headers=H("a"), json={"name": "x", "target": "http://h/mcp"})
     assert r.status_code == 200
-    assert "x" in json.load(open(os.path.join(da, "mcp.json")))["mcpServers"]
-    assert json.load(open(os.path.join(db, "mcp.json")))["mcpServers"] == {}
+    assert "x" in json.loads(_read(os.path.join(da, "mcp.json")))["mcpServers"]
+    assert json.loads(_read(os.path.join(db, "mcp.json")))["mcpServers"] == {}
     assert client.get("/api/mcps", headers=H("b")).json()["servers"] == []
 
 
@@ -307,9 +318,9 @@ def test_crud_crear_clonar_renombrar_borrar(client, fake_mcp):
         json.dump({"mcpServers": {"diario": {"command": "mcp-memory", "env": {
             "DB_PATH": os.path.join(src, "diario.db"), "OTRO": outside}}}}, f)
     for private in ("sessions.db", "diario.db", "trace.jsonl"):
-        open(os.path.join(src, private), "w").write("privado")
+        _write(os.path.join(src, private), "privado")
     os.makedirs(os.path.join(src, "memories"))
-    open(os.path.join(src, "memories", "MEMORY.md"), "w").write("secreto")
+    _write(os.path.join(src, "memories", "MEMORY.md"), "secreto")
 
     r = client.post("/api/profiles", json={"name": "vacio"})
     assert r.status_code == 201 and r.json()["name"] == "vacio"
@@ -319,10 +330,10 @@ def test_crud_crear_clonar_renombrar_borrar(client, fake_mcp):
     assert r.status_code == 201
     dst = os.path.join(profiles.profiles_dir(), "clon")
     assert sorted(os.listdir(dst)) == ["AGENTS.md", "SOUL.md", "mcp.json", "profile.yaml"]
-    env = json.load(open(os.path.join(dst, "mcp.json")))["mcpServers"]["diario"]["env"]
+    env = json.loads(_read(os.path.join(dst, "mcp.json")))["mcpServers"]["diario"]["env"]
     assert env["DB_PATH"] == os.path.join(dst, "diario.db")  # NOT the origin's diary
     assert env["OTRO"] == outside
-    cfg = yaml.safe_load(open(os.path.join(dst, "profile.yaml")))
+    cfg = yaml.safe_load(_read(os.path.join(dst, "profile.yaml")))
     assert cfg["extra"] == {"k": 1} and cfg["display_name"] == "clon"
     assert cfg["workspace_dir"] == os.path.join(dst, "ws")
 
@@ -333,7 +344,7 @@ def test_crud_crear_clonar_renombrar_borrar(client, fake_mcp):
     assert r.status_code == 200
     d2 = os.path.join(profiles.profiles_dir(), "clon2")
     assert not os.path.exists(dst)
-    env = json.load(open(os.path.join(d2, "mcp.json")))["mcpServers"]["diario"]["env"]
+    env = json.loads(_read(os.path.join(d2, "mcp.json")))["mcpServers"]["diario"]["env"]
     assert env["DB_PATH"] == os.path.join(d2, "diario.db")
     assert client.post("/api/profiles/clon2/rename",
                        json={"new_name": "vacio"}).status_code == 409
@@ -415,7 +426,7 @@ def test_agents_md_put_y_borrado(client):
     d = mk("a")
     r = client.put("/api/agents-md", headers=H("a"), json={"content": "Procedimiento"})
     assert r.status_code == 200 and r.json()["over_limit"] is False
-    assert open(os.path.join(d, "AGENTS.md")).read() == "Procedimiento"
+    assert _read(os.path.join(d, "AGENTS.md")) == "Procedimiento"
     client.put("/api/agents-md", headers=H("a"), json={"content": ""})
     assert not os.path.exists(os.path.join(d, "AGENTS.md"))
 
@@ -429,7 +440,7 @@ def test_put_memory_files_limite_400_y_ok(client):
     assert not os.path.exists(os.path.join(d, "memories", "MEMORY.md"))
     r = client.put("/api/memory/files/memory", headers=H("a"), json={"entries": ["uno", "dos"]})
     assert r.status_code == 200
-    assert open(os.path.join(d, "memories", "MEMORY.md")).read() == "uno\n§\ndos\n"
+    assert _read(os.path.join(d, "memories", "MEMORY.md")) == "uno\n§\ndos\n"
     got = client.get("/api/memory/files", headers=H("a")).json()
     assert got["memory"] == {"entries": ["uno", "dos"], "chars": 10, "limit": 40}
     assert got["user"]["entries"] == []
@@ -449,13 +460,13 @@ def test_api_tools_lee_y_escribe_tools_allowed(client):
 
     r = client.put("/api/tools", headers=H("a"), json={"enabled": ["vault_read", "x__y"]})
     assert r.status_code == 200
-    cfg = yaml.safe_load(open(os.path.join(d, "profile.yaml")))
+    cfg = yaml.safe_load(_read(os.path.join(d, "profile.yaml")))
     assert cfg["tools_allowed"] == ["vault_read", "x__y"] and cfg["display_name"] == "A"
     by = {t["name"]: t for t in client.get("/api/tools?mcp=false", headers=H("a")).json()["tools"]}
     assert by["vault_read"]["enabled"] and not by["web_search"]["enabled"]
     assert by["x__y"]["available"] is False and by["x__y"]["source"] == "mcp:x"
     with profiles.use("a"):
-        assert config.TOOLS_ALLOWED == {"vault_read", "x__y"}
+        assert {"vault_read", "x__y"} == config.TOOLS_ALLOWED
 
 
 def test_api_tools_put_sin_perfil_400_y_no_amplia_el_tope(client, monkeypatch):
@@ -485,7 +496,7 @@ def test_profile_config_put_valida_y_conserva_claves(client):
     r = client.put("/api/profile/config", headers=H("a"),
                    json={"memory_backend": "mcp", "memory_auto_extract": True})
     assert r.status_code == 200
-    cfg = yaml.safe_load(open(os.path.join(d, "profile.yaml")))
+    cfg = yaml.safe_load(_read(os.path.join(d, "profile.yaml")))
     assert cfg == {"desconocida": [1, 2], "display_name": "A", "memory_backend": "mcp",
                    "memory_auto_extract": True}
     assert client.get("/api/profile/config", headers=H("a")).json() == cfg
@@ -496,8 +507,8 @@ def test_soul_por_perfil(client):
     da, db = mk("a", soul="A"), mk("b", soul="B")
     assert client.get("/api/soul", headers=H("a")).json()["content"] == "A"
     client.post("/api/soul", headers=H("b"), json={"content": "B2"})
-    assert open(os.path.join(db, "SOUL.md")).read() == "B2"
-    assert open(os.path.join(da, "SOUL.md")).read() == "A"
+    assert _read(os.path.join(db, "SOUL.md")) == "B2"
+    assert _read(os.path.join(da, "SOUL.md")) == "A"
 
 
 def test_listado_de_perfiles_con_resumen(client):
@@ -528,7 +539,7 @@ def test_rename_actualiza_display_name_solo_si_no_era_personalizado(client, befo
     mk("viejo", cfg=cfg)
     r = client.post("/api/profiles/viejo/rename", json={"new_name": "nuevo"})
     assert r.status_code == 200 and r.json()["profile"]["display_name"] == after
-    data = yaml.safe_load(open(os.path.join(profiles.profiles_dir(), "nuevo", "profile.yaml")))
+    data = yaml.safe_load(_read(os.path.join(profiles.profiles_dir(), "nuevo", "profile.yaml")))
     assert data["display_name"] == after
     assert data["memory_backend"] == "file" and data["extra"] == [1, 2]  # resto intacto
 

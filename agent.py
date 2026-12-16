@@ -9,12 +9,12 @@ import time
 import trace
 
 import clients
-import verify
 import config
 import memory
 import profile_files
 import prompts
 import skills
+import verify
 
 _DIR = os.path.dirname(os.path.abspath(__file__))
 
