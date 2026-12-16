@@ -35,13 +35,13 @@ def test_soul_falls_back_when_unset(monkeypatch):
 
 
 def test_add_entry_hermes_format(profile):
-    ok, _ = profile_files.add_entry("Etapa actual: Enquiridión", "user")
-    ok2, _ = profile_files.add_entry("Foco: autodominio y disciplina", "user")
+    ok, _ = profile_files.add_entry("Etapa actual: capítulo 3", "user")
+    ok2, _ = profile_files.add_entry("Foco: constancia y repaso", "user")
     assert ok and ok2
     raw = (profile / "memories" / "USER.md").read_text(encoding="utf-8")
-    assert raw == "Etapa actual: Enquiridión\n§\nFoco: autodominio y disciplina\n"
-    assert profile_files.read_entries("user") == ["Etapa actual: Enquiridión",
-                                                  "Foco: autodominio y disciplina"]
+    assert raw == "Etapa actual: capítulo 3\n§\nFoco: constancia y repaso\n"
+    assert profile_files.read_entries("user") == ["Etapa actual: capítulo 3",
+                                                  "Foco: constancia y repaso"]
 
 
 def test_add_entry_rejects_duplicate_and_overflow(profile):
@@ -59,14 +59,14 @@ def test_add_entry_rejects_separator(profile):
 
 
 def test_build_system_injects_snapshot(profile):
-    profile_files.add_entry("Foco: autodominio", "user")
+    profile_files.add_entry("Foco: constancia", "user")
     profile_files.add_entry("Le cuesta el cap. 5", "memory")
     system, recalled = agent.build_system(agent.load_soul(), "hola", use_memory=True)
     assert "Eres un tutor socrático." in system
-    assert "Foco: autodominio" in system and "Le cuesta el cap. 5" in system
+    assert "Foco: constancia" in system and "Le cuesta el cap. 5" in system
     assert recalled == []
     system_off, _ = agent.build_system("soul", "hola", use_memory=False)
-    assert "Foco: autodominio" not in system_off
+    assert "Foco: constancia" not in system_off
 
 
 def test_file_backend_never_touches_mcp(profile, monkeypatch):
