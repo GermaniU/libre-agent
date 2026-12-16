@@ -6,6 +6,7 @@ Deliberately lightweight: open/close connection per call + lock for Streamlit re
 import json
 import logging
 import os
+import re
 import sqlite3
 import threading
 import time
@@ -25,10 +26,42 @@ def db_path():
     return p.path("sessions.db") if p else DB
 
 
+TITLE_MAX = 48
+
+
+def derive_title(prompt, limit=TITLE_MAX):
+    """Derives a short chat title from the first user message: first line, no Markdown,
+    at most ``limit`` chars cutting at a word boundary, with "…" when truncated."""
+    first = str(prompt or "").splitlines()[0] if prompt else ""
+    clean = re.sub(r"!\[([^\]]*)\]\([^)]*\)", r"\1", first)
+    clean = re.sub(r"\[([^\]]+)\]\([^)]*\)", r"\1", clean)
+    clean = re.sub(r"`+([^`]*)`+", r"\1", clean)
+    clean = re.sub(r"^\s*(?:[-+*]|\d+[.)])\s+", "", clean)
+    clean = re.sub(r"[#*_~`>]+", "", clean)
+    clean = re.sub(r"\s+", " ", clean).strip()
+    if not clean:
+        return ""
+    if len(clean) <= limit:
+        return clean
+    cut = clean[:limit - 1].rstrip()
+    sp = cut.rfind(" ")
+    if sp > 0:
+        cut = cut[:sp]
+    cut = cut.rstrip(" .,;:")
+    return cut + "…"
+
+
+def _ensure_schema(c):
+    c.execute("CREATE TABLE IF NOT EXISTS sessions "
+              "(name TEXT PRIMARY KEY, data TEXT, updated REAL, title TEXT)")
+    cols = {row[1] for row in c.execute("PRAGMA table_info(sessions)").fetchall()}
+    if "title" not in cols:
+        c.execute("ALTER TABLE sessions ADD COLUMN title TEXT")
+
+
 def _conn():
     c = sqlite3.connect(db_path(), check_same_thread=False, timeout=10)
-    c.execute("CREATE TABLE IF NOT EXISTS sessions "
-              "(name TEXT PRIMARY KEY, data TEXT, updated REAL)")
+    _ensure_schema(c)
     return c
 
 
@@ -36,16 +69,22 @@ def load_sessions():
     """Returns {name: session_dict} for all saved sessions (oldest first)."""
     try:
         with _lock, _conn() as c:
-            rows = c.execute("SELECT name, data FROM sessions ORDER BY updated").fetchall()
+            rows = c.execute(
+                "SELECT name, data, title FROM sessions ORDER BY updated").fetchall()
     except Exception:
         log.warning("could not load sessions from %s", db_path(), exc_info=True)
         return {}
     out = {}
-    for name, data in rows:
+    for name, data, title in rows:
         try:
-            out[name] = json.loads(data)
+            sess = json.loads(data)
         except Exception:
             log.warning("skipping corrupt session %r", name, exc_info=True)
+            continue
+        sess.pop("title", None)
+        if title:
+            sess["title"] = title
+        out[name] = sess
     return out
 
 
@@ -53,28 +92,60 @@ def load_session(name):
     """Returns one session dict by name, or None if missing/corrupt (reads a single row)."""
     try:
         with _lock, _conn() as c:
-            row = c.execute("SELECT data FROM sessions WHERE name=?", (name,)).fetchone()
+            row = c.execute("SELECT data, title FROM sessions WHERE name=?",
+                            (name,)).fetchone()
     except Exception:
         log.warning("could not load session %r from %s", name, db_path(), exc_info=True)
         return None
     if not row:
         return None
     try:
-        return json.loads(row[0])
+        sess = json.loads(row[0])
     except Exception:
         log.warning("session %r is corrupt", name, exc_info=True)
         return None
+    sess.pop("title", None)
+    if row[1]:
+        sess["title"] = row[1]
+    return sess
 
 
 def save_session(name, session):
-    """Persists (or updates) a session. Best-effort: won't break the chat if it fails."""
+    """Persists (or updates) a session. Best-effort: won't break the chat if it fails.
+
+    The title column is server-owned (see ``set_session_title``/``rename_session``), so it is
+    stripped from the JSON blob and preserved across saves.
+    """
     try:
+        payload = ({k: v for k, v in session.items() if k != "title"}
+                   if isinstance(session, dict) else session)
         with _lock, _conn() as c:
-            c.execute("INSERT OR REPLACE INTO sessions (name, data, updated) VALUES (?,?,?)",
-                      (name, json.dumps(session, ensure_ascii=False), time.time()))
+            c.execute(
+                "INSERT INTO sessions (name, data, updated) VALUES (?,?,?) "
+                "ON CONFLICT(name) DO UPDATE SET data=excluded.data, updated=excluded.updated",
+                (name, json.dumps(payload, ensure_ascii=False), time.time()))
             c.commit()
     except Exception:
         log.warning("could not save session %r — changes may be lost", name, exc_info=True)
+
+
+def set_session_title(name, title):
+    """Sets the automatic title only when the session has none (a manual rename wins).
+
+    Returns True if the title was written.
+    """
+    if not title:
+        return False
+    try:
+        with _lock, _conn() as c:
+            cur = c.execute(
+                "UPDATE sessions SET title=? WHERE name=? AND (title IS NULL OR title='')",
+                (title, name))
+            c.commit()
+            return (cur.rowcount or 0) > 0
+    except Exception:
+        log.warning("could not set title for session %r", name, exc_info=True)
+        return False
 
 
 def delete_session(name):
@@ -140,12 +211,15 @@ def delete_all_sessions(channel=None):
 
 
 def rename_session(old, new):
-    """Returns False if the target name already exists or the update fails (won't overwrite sessions)."""
+    """Returns False if the target name already exists or the update fails (won't overwrite sessions).
+
+    A manual rename becomes the session's title, taking priority over any automatic title.
+    """
     try:
         with _lock, _conn() as c:
             if c.execute("SELECT 1 FROM sessions WHERE name=?", (new,)).fetchone():
                 return False
-            c.execute("UPDATE sessions SET name=? WHERE name=?", (new, old))
+            c.execute("UPDATE sessions SET name=?, title=? WHERE name=?", (new, new, old))
             c.commit()
             return True
     except Exception:
