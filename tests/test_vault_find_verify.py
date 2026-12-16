@@ -103,6 +103,32 @@ def test_verify_errors_are_not_sources(monkeypatch):
     assert verify.check(reply, _calls("Error: carpeta no permitida")) != []
 
 
+def test_verify_excerpt_trims_edges_and_cuts_on_words():
+    # captura entre una comilla de cierre y la siguiente de apertura: empieza con ", "
+    assert verify._excerpt(', es que la vida no es lo que pasa sino lo que haces.') == \
+        "es que la vida no es lo que pasa sino lo que haces"
+    long_q = ("No son las cosas las que atormentan a los hombres sino las opiniones que "
+              "tienen acerca de ellas y los juicios que forman")
+    out = verify._excerpt(long_q)
+    assert len(out) <= 80 and out.endswith("…")
+    assert long_q.startswith(out[:-1])          # no inventa ni corta a media palabra
+    assert long_q[len(out) - 1] == " "          # el corte cae justo antes de un espacio
+    assert not out[:-1].endswith((" ", ",", "."))
+    assert verify._excerpt("  corta  ") == "corta"
+
+
+def test_verify_note_quote_is_clean(monkeypatch):
+    monkeypatch.setattr(config, "VERIFY_AUTHORS", "")
+    # comillas rectas desbalanceadas: la regex captura el tramo entre dos citas
+    reply = ('Dijo "hola", es que la vida no es lo que te pasa sino lo que haces con lo '
+             'que te pasa cada día de tu vida" y siguió.')
+    issues = verify.check(reply, [])
+    quoted = [i for i in issues if i.startswith("la cita")]
+    assert quoted
+    inner = quoted[0].split("«", 1)[1].split("»", 1)[0]
+    assert inner[0].isalnum() and len(inner) <= 80
+
+
 def test_run_turn_appends_note_when_enabled(monkeypatch):
     import agent
     import clients

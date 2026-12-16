@@ -24,13 +24,21 @@ CONFIG_PATH = os.getenv(
 )
 
 
+def config_path():
+    """mcp.json of the active profile, else CONFIG_PATH (legacy / MCP_CONFIG)."""
+    import profiles
+    p = profiles.current()
+    return p.path("mcp.json") if p else CONFIG_PATH
+
+
 def list_configured_servers():
     """Names of MCPs registered in mcp.json (without connecting). No file = none."""
+    path = config_path()
     try:
-        with open(CONFIG_PATH) as f:
+        with open(path) as f:
             return sorted(json.load(f).get("mcpServers", {}).keys())
     except Exception:
-        log.debug("could not read mcp config at %s", CONFIG_PATH, exc_info=True)
+        log.debug("could not read mcp config at %s", path, exc_info=True)
         return []
 
 
@@ -41,7 +49,10 @@ def _safe(name):
 class MCPBridge:
     """Connects a set of MCP servers and offers .specs (ollama format) and .call()."""
 
-    def __init__(self, servers, connect_timeout=45):
+    def __init__(self, servers, connect_timeout=45, config_file=None):
+        # Resolved HERE, in the caller's thread: _connect runs on the bridge's own loop
+        # thread, which doesn't see the request's profile ContextVar.
+        self.config_file = config_file or config_path()
         self._loop = asyncio.new_event_loop()
         threading.Thread(target=self._loop.run_forever, daemon=True).start()
         self._stack = None
@@ -59,7 +70,7 @@ class MCPBridge:
         from mcp.client.stdio import stdio_client
         from mcp.client.streamable_http import streamablehttp_client
 
-        with open(CONFIG_PATH) as f:
+        with open(self.config_file) as f:
             cfg = json.load(f).get("mcpServers", {})
         self._stack = AsyncExitStack()
         for name in servers:
@@ -115,8 +126,17 @@ class MCPBridge:
 # ---------------------------------------------------------------- pool (reuse across turns)
 # One live bridge per server, shared by every turn that selects it: connecting a stdio MCP
 # means spawning its process + handshake (seconds), too slow to repeat on every message.
+# Keyed by server name in legacy mode, and by (profile, server) when a profile is active:
+# two profiles can each have a server called "diario" with a different DB_PATH — they must
+# never share a process.
 _pool = {}
 _pool_lock = threading.Lock()
+
+
+def _key(name):
+    import profiles
+    prof = profiles.current_name()
+    return (prof, name) if prof else name
 
 
 class PooledBridge:
@@ -128,39 +148,41 @@ class PooledBridge:
 
     def __init__(self, servers):
         self.tools, self.specs, self.errors, self.connected = {}, [], {}, []
-        self._owner = {}  # "server__tool" -> (server name, its pooled bridge)
+        self._owner = {}  # "server__tool" -> (pool key, its pooled bridge)
         for name in servers:
-            b = _get(name)
+            key = _key(name)  # resolved now: .call() may run where the profile isn't set
+            b = _get(name, key)
             if name in b.errors:
                 self.errors[name] = b.errors[name]
                 continue
             self.connected.append(name)
             self.tools.update(b.tools)
             self.specs += b.specs
-            self._owner.update(dict.fromkeys(b.tools, (name, b)))
+            self._owner.update(dict.fromkeys(b.tools, (key, b)))
 
     def call(self, qname, args, timeout=300):
         from mcp.shared.exceptions import McpError
-        name, b = self._owner[qname]
+        key, b = self._owner[qname]
         try:
             return b.call(qname, args, timeout=timeout)
         except McpError:
             raise  # the server answered (e.g. bad params): connection is fine, keep it
         except Exception:
-            _evict(name, b)
+            _evict(key, b)
             raise
 
 
-def _get(name):
+def _get(name, key=None):
     """Pooled bridge for one server; failed connections are returned but not kept."""
+    key = key if key is not None else _key(name)
     with _pool_lock:
-        b = _pool.get(name)
+        b = _pool.get(key)
         if b is None:
             b = MCPBridge([name])
             if name in b.errors:
                 b.close()  # retry on the next turn (the server may come up later)
             else:
-                _pool[name] = b
+                _pool[key] = b
         return b
 
 
@@ -169,19 +191,28 @@ def pooled(servers):
     return PooledBridge(sorted(set(servers)))
 
 
-def _evict(name, bridge):
-    """Drop `bridge` from the pool if it is still the live one for `name`."""
+def _evict(key, bridge):
+    """Drop `bridge` from the pool if it is still the live one for `key`."""
     with _pool_lock:
-        if _pool.get(name) is not bridge:
+        if _pool.get(key) is not bridge:
             return
-        del _pool[name]
+        del _pool[key]
     bridge.close()
 
 
-def reset_pool(name=None):
-    """Drop (and close) one pooled server, or all of them — e.g. after mcp.json changes."""
+def _drop(keys):
     with _pool_lock:
-        names = [name] if name else list(_pool)
-        dropped = [_pool.pop(n) for n in names if n in _pool]
+        dropped = [_pool.pop(k) for k in keys if k in _pool]
     for b in dropped:
         b.close()
+
+
+def reset_pool(name=None):
+    """Drop (and close) one pooled server of the active profile (or legacy), or all of
+    them — e.g. after mcp.json changes."""
+    _drop([_key(name)] if name else list(_pool))
+
+
+def reset_profile(profile_name):
+    """Drop every pooled server of one profile (rename/delete: they hold its DB open)."""
+    _drop([k for k in list(_pool) if isinstance(k, tuple) and k[0] == profile_name])

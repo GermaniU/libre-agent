@@ -20,34 +20,48 @@ import prompts
 log = logging.getLogger("localagent.memory")
 
 NAMESPACE = "localagent"
-# Which MCP server backs the memory. Must match a name in mcp.json (override via env).
-_SERVER = config.MEMORY_MCP_SERVER
-# mcp_bridge namespaces tools as "<safe_server>__<tool>"; mirror that sanitization here.
-_NS = re.sub(r"[^a-zA-Z0-9_]", "_", _SERVER)
-_SEARCH = f"{_NS}__memory_search"
-_SAVE = f"{_NS}__memory_save"
+
+
+def _tool(server, tool):
+    # mcp_bridge namespaces tools as "<safe_server>__<tool>"; mirror that sanitization here.
+    return f"{re.sub(r'[^a-zA-Z0-9_]', '_', server)}__{tool}"
+
 
 _bridge_lock = threading.Lock()
-_bridge_singleton = None
-_bridge_ready = False
+# One dedicated bridge per (profile, server), built once and cached (None = unavailable).
+# The memory server comes from config.MEMORY_MCP_SERVER, which is per profile.
+_bridges = {}
+
+
+def _key():
+    import profiles
+    return (profiles.current_name(), config.MEMORY_MCP_SERVER)
+
+
+def _names():
+    srv = config.MEMORY_MCP_SERVER
+    return _tool(srv, "memory_search"), _tool(srv, "memory_save")
 
 
 def _bridge():
-    """Dedicated, persistent bridge to mcp-memory only (built once, cached for the process)."""
-    global _bridge_singleton, _bridge_ready
-    if _bridge_ready:
-        return _bridge_singleton
+    """Dedicated, persistent bridge to the memory MCP of the active profile (or legacy)."""
+    key = _key()
+    if key in _bridges:
+        return _bridges[key]
     with _bridge_lock:
-        if _bridge_ready:
-            return _bridge_singleton
-        try:
-            b = mcp_bridge.MCPBridge([_SERVER])
-            _bridge_singleton = b if _SEARCH in b.tools else None
-        except Exception:
-            log.debug("memory bridge unavailable (server %r)", _SERVER, exc_info=True)
-            _bridge_singleton = None
-        _bridge_ready = True
-        return _bridge_singleton
+        if key in _bridges:
+            return _bridges[key]
+        server = key[1]
+        b = None
+        if server:
+            try:
+                b = mcp_bridge.MCPBridge([server])
+                b = b if _tool(server, "memory_search") in b.tools else None
+            except Exception:
+                log.debug("memory bridge unavailable (server %r)", server, exc_info=True)
+                b = None
+        _bridges[key] = b
+        return b
 
 
 def is_file_backend():
@@ -74,7 +88,7 @@ def recall(query, k=4, min_score=0.35):
     if not b or not (query or "").strip():
         return []
     try:
-        raw = b.call(_SEARCH, {"query": query, "limit": k, "namespace": NAMESPACE}, timeout=20)
+        raw = b.call(_names()[0], {"query": query, "limit": k, "namespace": NAMESPACE}, timeout=20)
         data = json.loads(raw)
         items = data.get("result", []) if isinstance(data, dict) else data
     except Exception:
@@ -107,7 +121,7 @@ def remember(content, tags=None):
     if not b or len(content) < 8:
         return False
     try:
-        res = b.call(_SAVE, {"content": content, "namespace": NAMESPACE,
+        res = b.call(_names()[1], {"content": content, "namespace": NAMESPACE,
                              "tags": tags or ["localagent"]}, timeout=20)
         return not str(res).startswith("Error del tool")
     except Exception:

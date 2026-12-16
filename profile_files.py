@@ -40,6 +40,61 @@ def read_soul():
         return ""
 
 
+def read_agents():
+    """AGENTS.md (how the agent works) -> (text, over_limit). ('', False) if absent.
+
+    Read fresh every turn like the SOUL. Over AGENTS_CHAR_LIMIT it is truncated here (at
+    injection time) and ``over_limit`` lets the API report it; the file itself is untouched.
+    """
+    if not config.AGENTS_PATH:
+        return "", False
+    try:
+        with open(config.AGENTS_PATH, encoding="utf-8") as f:
+            text = f.read().strip()
+    except OSError:
+        return "", False
+    limit = config.AGENTS_CHAR_LIMIT
+    if len(text) > limit:
+        return text[:limit], True
+    return text, False
+
+
+def limit_for(target):
+    if target not in TARGETS:
+        raise ValueError(f"target inválido: {target!r} (usa 'memory' o 'user')")
+    return _limit(target)
+
+
+def chars(entries):
+    """Size of a list of entries once rendered (what the char budget measures)."""
+    return len(_render(entries))
+
+
+def write_entries(target, entries):
+    """Replace a whole file with ``entries`` (UI editing). Returns (ok, message).
+
+    Same rules as add_entry: no '§' inside an entry, and the rendered file must fit the
+    char budget — over budget is refused, never truncated.
+    """
+    clean = []
+    for e in entries:
+        if not isinstance(e, str):
+            return False, "Cada entrada debe ser texto."
+        e = e.strip()
+        if not e:
+            continue
+        if "§" in e:
+            return False, "La entrada no puede contener el separador §."
+        clean.append(e)
+    size, limit = chars(clean), limit_for(target)
+    if size > limit:
+        return False, (f"Excede el límite de {TARGETS[target]}: {size}/{limit} caracteres.")
+    path = path_for(target)
+    with _locked(path):
+        _atomic_write(path, _render(clean))
+    return True, f"Guardado en {TARGETS[target]} ({size}/{limit} caracteres)."
+
+
 def read_entries(target):
     """List of entries in the file ([] if missing)."""
     try:

@@ -18,8 +18,15 @@ DB = os.path.expanduser(os.getenv("LOCALAGENT_DB", "").strip()) or os.path.join(
 _lock = threading.Lock()
 
 
+def db_path():
+    """sessions.db of the active profile, else DB (legacy / LOCALAGENT_DB)."""
+    import profiles
+    p = profiles.current()
+    return p.path("sessions.db") if p else DB
+
+
 def _conn():
-    c = sqlite3.connect(DB, check_same_thread=False, timeout=10)
+    c = sqlite3.connect(db_path(), check_same_thread=False, timeout=10)
     c.execute("CREATE TABLE IF NOT EXISTS sessions "
               "(name TEXT PRIMARY KEY, data TEXT, updated REAL)")
     return c
@@ -31,7 +38,7 @@ def load_sessions():
         with _lock, _conn() as c:
             rows = c.execute("SELECT name, data FROM sessions ORDER BY updated").fetchall()
     except Exception:
-        log.warning("could not load sessions from %s", DB, exc_info=True)
+        log.warning("could not load sessions from %s", db_path(), exc_info=True)
         return {}
     out = {}
     for name, data in rows:
@@ -48,7 +55,7 @@ def load_session(name):
         with _lock, _conn() as c:
             row = c.execute("SELECT data FROM sessions WHERE name=?", (name,)).fetchone()
     except Exception:
-        log.warning("could not load session %r from %s", name, DB, exc_info=True)
+        log.warning("could not load session %r from %s", name, db_path(), exc_info=True)
         return None
     if not row:
         return None

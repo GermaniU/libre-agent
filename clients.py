@@ -174,10 +174,25 @@ def _list_openai_models():
         if not mid:
             continue
         _openai_models[mid] = base
+        low = mid.lower()
+        # Servidores como mlx_vlm también listan modelos de voz/embeddings que no sirven para chat.
+        kind = ("audio" if any(h in low for h in ("whisper", "parakeet", "tts", "kokoro"))
+                else "embed" if any(h in low for h in config.EMBED_HINT) else "chat")
         # fits=True: llama.cpp already loaded it in the configured VRAM budget
-        out.append({"name": mid, "size": 0, "gb": 0, "kind": "chat",
-                    "fits": True, "backend": "llama.cpp"})
+        out.append({"name": mid, "size": 0, "gb": 0, "kind": kind,
+                    "fits": True, "backend": backend_label(mid)})
     return out
+
+
+def backend_label(model_id):
+    """UI label for a model served by the OpenAI-compatible backend.
+
+    Named by the engine, not the protocol: BACKEND_LABEL wins; else an id mentioning MLX is
+    "MLX"; else the neutral "OpenAI-compat" (we can't know what's behind the endpoint).
+    """
+    if config.BACKEND_LABEL:
+        return config.BACKEND_LABEL
+    return "MLX" if "mlx" in (model_id or "").lower() else "OpenAI-compat"
 
 
 # ---------------------------------------------------------------- Ollama
@@ -204,7 +219,7 @@ def list_local_models():
             else:
                 kind = "chat"
             out.append({"name": name, "size": size, "gb": round(size / 1024**3, 1),
-                        "kind": kind, "fits": size <= config.FIT_BYTES})
+                        "kind": kind, "fits": size <= config.FIT_BYTES, "backend": "Ollama"})
     except Exception:
         # Ollama is optional when an OpenAI-compatible local backend (e.g. MLX) is configured.
         log.info("Ollama unavailable at %s; checking the OpenAI-compatible backend",
@@ -253,10 +268,64 @@ def context_limit(model):
     return config.DEFAULT_CTX  # backend didn't report one (e.g. llama.cpp) -> sane default
 
 
+def _content_text(content):
+    """Text of a message content: plain string, or the text parts of a multimodal list."""
+    if isinstance(content, list):
+        return "\n".join(p.get("text", "") for p in content
+                         if isinstance(p, dict) and p.get("type") == "text")
+    return str(content or "")
+
+
+def _image_urls(content):
+    if not isinstance(content, list):
+        return []
+    return [((p.get("image_url") or {}).get("url") or "") for p in content
+            if isinstance(p, dict) and p.get("type") == "image_url"]
+
+
+def _has_images(messages):
+    return any(_image_urls(m.get("content")) or m.get("images") for m in messages or [])
+
+
+def _ollama_messages(messages):
+    """OpenAI multimodal content → ollama's native shape (string content + base64 ``images``).
+
+    Messages with plain string content pass through untouched (same objects).
+    """
+    out = []
+    for m in messages:
+        content = m.get("content")
+        if isinstance(content, list):
+            imgs = [u.split(",", 1)[1] for u in _image_urls(content)
+                    if u.startswith("data:") and "," in u]
+            m = {**m, "content": _content_text(content)}
+            if imgs:
+                m["images"] = imgs
+        out.append(m)
+    return out
+
+
+def _check_response(r, messages):
+    """raise_for_status, but a rejected request that carried images says so clearly."""
+    if r.status_code >= 400 and _has_images(messages):
+        try:
+            detail = r.text[:200]
+        except Exception:
+            detail = ""
+        raise RuntimeError(f"Este modelo no acepta imágenes (HTTP {r.status_code}"
+                           f"{': ' + detail if detail else ''})")
+    r.raise_for_status()
+
+
+_IMAGE_TOKENS = 1000  # rough per-image context cost for the estimate below
+
+
 def _ctx_estimate(msgs, measured):
     # with a warm kv-cache prompt_eval_count only counts new tokens;
     # we cover that case by estimating from characters (~4 chars/token)
-    by_chars = sum(len(str(m.get("content") or "")) for m in msgs) // 4
+    by_chars = sum(len(_content_text(m.get("content"))) for m in msgs) // 4
+    by_chars += _IMAGE_TOKENS * sum(len(_image_urls(m.get("content"))) + len(m.get("images") or [])
+                                    for m in msgs)
     return max(measured, by_chars)
 
 
@@ -435,15 +504,19 @@ class _StreamTokenFilter:
 def _openai_stream_once(base, payload, suppress_tool_prefix=False):
     """Execute one streaming OpenAI /chat/completions call, yielding think/token events."""
     r = requests.post(f"{base}/chat/completions", json=payload, stream=True, timeout=600)
-    r.raise_for_status()
+    _check_response(r, payload.get("messages"))
     parts, reasoning, streamed, last_usage = [], [], {}, None
     filt = _StreamTokenFilter(active=suppress_tool_prefix)
+    stray, saw_data = [], False  # non-SSE lines: some backends answer errors as plain JSON
     for raw in r.iter_lines():
         if not raw:
             continue
         line = raw.decode("utf-8") if isinstance(raw, bytes) else raw
         if not line.startswith("data:"):
+            if len(stray) < 50:
+                stray.append(line)
             continue
+        saw_data = True
         data = line[5:].strip()
         if data == "[DONE]":
             break
@@ -472,11 +545,29 @@ def _openai_stream_once(base, payload, suppress_tool_prefix=False):
                     slot["name"] = fn["name"]
                 if fn.get("arguments"):
                     slot["args"] += fn["arguments"]
+        if obj.get("error"):
+            raise _backend_error(obj["error"], payload.get("messages"))
         if obj.get("usage"):
             last_usage = obj["usage"]
+    if not saw_data and stray:
+        try:
+            body = json.loads("\n".join(stray))
+        except ValueError:
+            body = None
+        if isinstance(body, dict) and body.get("error"):
+            raise _backend_error(body["error"], payload.get("messages"))
+        log.warning("OpenAI backend answered without SSE events: %s", "\n".join(stray)[:300])
     for out_tok in filt.flush():
         yield ("token", out_tok)
     return "".join(parts), reasoning, streamed, last_usage
+
+
+def _backend_error(err, messages):
+    """RuntimeError for an error object returned inside a 200 response."""
+    msg = err.get("message") if isinstance(err, dict) else str(err)
+    if _has_images(messages):
+        return RuntimeError(f"Este modelo no acepta imágenes o falló al procesarlas: {msg}")
+    return RuntimeError(f"Backend OpenAI-compatible: {msg}")
 
 
 def _openai_stream(base, model, messages, temperature=0.4, options=None, think=None,
@@ -555,7 +646,7 @@ def _openai_call(base, model, messages, temperature=0.4, options=None, think=Non
         if _specs:
             payload["tools"] = _specs
         r = requests.post(f"{base}/chat/completions", json=payload, timeout=600)
-        r.raise_for_status()
+        _check_response(r, payload.get("messages"))
         d = r.json()
         _merge_openai_usage(usage, d.get("usage"))
         usage["rounds"] += 1
@@ -601,7 +692,12 @@ def _openai_call(base, model, messages, temperature=0.4, options=None, think=Non
 
 
 def _ollama_post(payload, specs, _specs, think, stream):
-    """POST to Ollama /api/chat, degrading tools/think if the model rejects them."""
+    """POST to Ollama /api/chat, degrading tools/think if the model rejects them.
+
+    Multimodal (OpenAI-style) content is converted to ollama's ``images`` field here, the
+    single choke point every ollama call goes through.
+    """
+    payload["messages"] = _ollama_messages(payload.get("messages") or [])
     r = None
     for _attempt in range(3):
         r = requests.post(f"{config.OLLAMA_URL}/api/chat", json=payload, stream=stream, timeout=600)
@@ -618,7 +714,7 @@ def _ollama_post(payload, specs, _specs, think, stream):
             payload.pop("think", None)
         if not changed:
             break
-    r.raise_for_status()
+    _check_response(r, payload["messages"])
     return r, specs, _specs, think
 
 

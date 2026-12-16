@@ -25,6 +25,24 @@ def _fold(s):
     return " ".join(s.split())
 
 
+_EDGE_PUNCT = " \t\n,.;:!?¡¿-–—'\"«»“”()[]*_"
+
+
+def _excerpt(q, limit=80):
+    """Quote shown in the note: no leading/trailing punctuation, cut on a word boundary.
+
+    The quote regex can capture from a closing quote to the next opening one (straight `"`),
+    yielding things like `, es que la vida`; stripping the edges keeps the note readable.
+    """
+    s = " ".join(q.split()).strip(_EDGE_PUNCT)
+    if len(s) <= limit:
+        return s
+    cut = s[:limit - 1]
+    if " " in cut and not s[limit - 1].isspace():
+        cut = cut.rsplit(" ", 1)[0]  # don't leave half a word
+    return cut.rstrip(_EDGE_PUNCT) + "…"
+
+
 def _authors():
     return [a.strip() for a in (config.VERIFY_AUTHORS or "").split(",") if a.strip()]
 
@@ -50,8 +68,7 @@ def check(reply, calls, user_text=""):
         if asked and probe in asked:
             continue
         if not corpus or probe not in corpus:
-            issues.append(f"la cita «{q.strip()[:90]}{'…' if len(q.strip()) > 90 else ''}» "
-                          "no aparece en los textos leídos en este turno")
+            issues.append(f"la cita «{_excerpt(q)}» no aparece en los textos leídos en este turno")
 
     if not sources:
         refs = set()

@@ -56,9 +56,24 @@ def web_fetch(url, max_chars=5000):
     return text[: int(max_chars)] or "(página vacía)"
 
 
+NO_VAULT = "Error: este perfil no tiene vault configurado (vault_dir / VAULT_DIR vacío)."
+
+
+def _vault_root():
+    """Configured vault dir, or None when there is none (empty VAULT_DIR = no vault).
+
+    Never fall back to '' — os.path.realpath('') is the process cwd, which would silently
+    expose the server's own folder as if it were the vault.
+    """
+    root = (config.VAULT_DIR or "").strip()
+    return root or None
+
+
 def vault_pull():
     """git pull of the physical vault (from WSL, which is the side that merges well)."""
     import subprocess
+    if not _vault_root():
+        return NO_VAULT
     if config.VAULT_ALLOW:
         return "Error: vault_pull no está disponible con VAULT_ALLOW."
     r = subprocess.run(["git", "-C", config.VAULT_DIR, "pull", "--no-rebase"],
@@ -77,6 +92,8 @@ def vault_recent(days=7):
     import datetime
     import os
     import subprocess
+    if not _vault_root():
+        return NO_VAULT
     if config.VAULT_ALLOW:
         return "Error: vault_recent no está disponible con VAULT_ALLOW (no puede filtrar el ámbito)."
     days = int(days)
@@ -123,7 +140,10 @@ def _in_vault(path):
     Returns (absolute_path, None) if valid, or (None, error_message) if not.
     """
     import os
-    root = os.path.realpath(config.VAULT_DIR)
+    base = _vault_root()
+    if not base:
+        return None, NO_VAULT
+    root = os.path.realpath(base)
     full = os.path.realpath(os.path.join(root, path or ""))
     if full != root and not full.startswith(root + os.sep):
         return None, "Error: ruta fuera del vault."
@@ -553,17 +573,32 @@ def _hard_allowed(name):
     return config.TOOLS_ALLOWED is None or name in config.TOOLS_ALLOWED
 
 
+def _current_specs():
+    """SPECS for the active profile: rebuilt when a profile is active (memory_add depends on
+    its memory backend), the import-time SPECS otherwise (legacy)."""
+    import profiles
+    return _build_specs() if profiles.current() else SPECS
+
+
 def specs_for(groups=None):
     """Return tool specs filtered by group names, or all ``SPECS`` when ``groups`` is None."""
+    specs = _current_specs()
     if groups is None:
-        return [s for s in SPECS if _hard_allowed(s["function"]["name"])]
+        return [s for s in specs if _hard_allowed(s["function"]["name"])]
     allowed = set()
     for g in groups:
         allowed.update(TOOL_GROUPS.get(g, ()))
     if not allowed:
         return []
-    return [s for s in SPECS if s["function"]["name"] in allowed
+    return [s for s in specs if s["function"]["name"] in allowed
             and _hard_allowed(s["function"]["name"])]
+
+
+def catalog():
+    """Every local tool (ignoring TOOLS_ALLOWED) as {name, description, group}, for the UI."""
+    group_of = {n: g for g, names in TOOL_GROUPS.items() for n in names}
+    return [{"name": s["function"]["name"], "description": s["function"]["description"],
+             "group": group_of.get(s["function"]["name"], "")} for s in _current_specs()]
 
 _IMPLS = {"web_search": web_search, "web_fetch": web_fetch,
           "get_current_datetime": get_current_datetime,

@@ -44,13 +44,16 @@ def compact_messages(messages, summary, keep=4):
 
 
 def build_system(soul_text, prompt, use_memory=True, k=4):
-    """Assemble the turn's system prompt: soul + available skills + recalled memories.
+    """Assemble the turn's system prompt: soul + AGENTS.md + skills + recalled memories.
 
-    Returns (system_text, recalled) where ``recalled`` is the list of memories used.
+    AGENTS.md (optional, how the agent works) goes right after the soul and before any
+    memory; absent = nothing added. Returns (system_text, recalled).
     """
     recalled = memory.recall(prompt, k=k) if use_memory else []
     show_skills = config.TOOLS_ALLOWED is None or "use_skill" in config.TOOLS_ALLOWED
-    system = soul_text + (skills.catalog() if show_skills else "")
+    agents_md, _ = profile_files.read_agents()
+    system = soul_text + (("\n\n" + agents_md) if agents_md else "")
+    system += skills.catalog() if show_skills else ""
     if use_memory and memory.is_file_backend():
         system += profile_files.snapshot_block()
     if recalled:
@@ -62,7 +65,7 @@ def build_system(soul_text, prompt, use_memory=True, k=4):
 def run_turn(model, history, prompt, soul, *, channel="web", temperature=0.4,
              options=None, use_tools=True, tool_groups=None, think=None,
              use_memory=True, bridge=None, stream=True, on_tool=None,
-             incognito=False):
+             incognito=False, user_content=None):
     """Run one full agent turn as a generator of events. THE shared turn loop.
 
     Every gateway (SPA, Streamlit UI, Telegram bot) consumes these events and only
@@ -73,6 +76,9 @@ def run_turn(model, history, prompt, soul, *, channel="web", temperature=0.4,
     ``history`` is the conversation so far (role/content dicts) INCLUDING the new user
     message. ``soul`` is the system prompt (the caller may override it per session).
     When ``incognito=True``, memory recall/auto-save and disk tracing are skipped.
+    ``user_content``, if given, replaces the LAST history message's content for the model
+    only (attachments: text blocks or an OpenAI multimodal list) — ``prompt`` stays the
+    plain text used for memory recall, auto-save and the trace.
 
     Yields event dicts by ``type``:
       {"type": "recall", "count": N, "facts": [...]}
@@ -86,6 +92,8 @@ def run_turn(model, history, prompt, soul, *, channel="web", temperature=0.4,
     system, recalled = build_system(soul, prompt, effective_memory)
     messages = [{"role": "system", "content": system}]
     messages += [{"role": m["role"], "content": m["content"]} for m in history]
+    if user_content is not None and len(messages) > 1:
+        messages[-1] = {**messages[-1], "content": user_content}
     yield {"type": "recall", "count": len(recalled), "facts": recalled}
 
     reply, calls_log = "", []

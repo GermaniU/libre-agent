@@ -1,5 +1,7 @@
 """Central LocalAgent configuration. Everything overridable via environment variable."""
 import os
+import sys
+import types
 
 
 def _load_dotenv():
@@ -32,7 +34,12 @@ MEMORY_MCP_SERVER = os.getenv("MEMORY_MCP_SERVER", "mcp-memory")
 # Optional extra OpenAI-compatible backend (e.g. llama.cpp's llama-server). Its models are
 # listed alongside ollama's and chatted with via /v1/chat/completions. Empty = disabled.
 LLAMACPP_URL = os.getenv("LLAMACPP_URL", "http://localhost:8080/v1")
-VAULT_DIR = os.getenv("VAULT_DIR", "/mnt/c/Sites/Data")  # physical vault (git repo; Obsidian or other)
+# Human label for that backend in the UI ("MLX", "llama.cpp", …). Empty = inferred per model
+# (ids containing "mlx" -> "MLX", otherwise "OpenAI-compat").
+BACKEND_LABEL = os.getenv("BACKEND_LABEL", "").strip()
+# Physical vault (git repo; Obsidian or other). Empty = no vault: the vault_* tools answer a
+# clear "no vault configured" error instead of resolving paths against the process cwd.
+VAULT_DIR = os.path.expanduser(os.getenv("VAULT_DIR", "").strip())
 # Subfolder with one note per day (Obsidian's "Daily Notes" convention by default).
 # Set to "" to disable the daily-notes section in vault_recent for vaults that don't use one.
 VAULT_DAILY_DIR = os.getenv("VAULT_DAILY_DIR", "Daily Notes")
@@ -110,3 +117,59 @@ VAULT_ALLOW = [s.strip().strip("/") for s in os.getenv("VAULT_ALLOW", "").split(
 # memoria de una). Coma-separado, override por env.
 MCP_TOOLS_HIDDEN = {s.strip() for s in os.getenv(
     "MCP_TOOLS_HIDDEN", "memory_export,memory_import").split(",") if s.strip()}
+
+# --- AGENTS.md (optional): how the agent works (procedures/flows), injected right after the
+# SOUL. Absent = zero cost. Over the limit it's truncated when injected.
+AGENTS_PATH = os.path.expanduser(os.getenv(
+    "AGENTS_PATH", os.path.join(PROFILE_DIR, "AGENTS.md") if PROFILE_DIR else "").strip())
+AGENTS_CHAR_LIMIT = int(os.getenv("AGENTS_CHAR_LIMIT", "8000"))
+
+# --- Composer attachments (see uploads.py) ---
+# Where uploads go when no profile is active (legacy). With a profile: <profile>/uploads/.
+UPLOADS_DIR = os.path.expanduser(os.getenv(
+    "UPLOADS_DIR", os.path.join(os.path.dirname(os.path.abspath(__file__)), "uploads")))
+UPLOAD_MAX_BYTES = int(float(os.getenv("UPLOAD_MAX_MB", "20")) * 1024 * 1024)
+UPLOAD_MAX_FILES = int(os.getenv("UPLOAD_MAX_FILES", "5"))  # per message
+# Text extracted from a file attachment is cut here before reaching the model.
+UPLOAD_TEXT_LIMIT = int(os.getenv("UPLOAD_TEXT_LIMIT", "40000"))
+UPLOAD_IMAGE_MAX_SIDE = int(os.getenv("UPLOAD_IMAGE_MAX_SIDE", "1600"))
+
+# --- Speech-to-text for the 🎙 button: any OpenAI-compatible /audio/transcriptions ---
+# (e.g. a local Whisper server). Unreachable = the mic button disables itself, no error.
+STT_URL = os.getenv("STT_URL", "http://127.0.0.1:8765/v1/audio/transcriptions")
+STT_MODEL = os.getenv("STT_MODEL", "whisper-1")
+STT_LANGUAGE = os.getenv("STT_LANGUAGE", "es")
+STT_TIMEOUT = int(os.getenv("STT_TIMEOUT", "120"))
+
+
+# --- Per-request profiles (see profiles.py) ---
+# The globals above are the legacy/env defaults. While a profile is active (ContextVar set
+# per request, or LOCALAGENT_DEFAULT_PROFILE), reading `config.X` returns that profile's
+# value instead — nothing here is ever mutated, so concurrent requests can't race.
+_PROFILE_KEYS = frozenset({
+    "PROFILE_DIR", "SOUL_PATH", "AGENTS_PATH", "MEMORY_DIR", "MEMORY_BACKEND",
+    "MEMORY_AUTO_EXTRACT", "MEMORY_MCP_SERVER", "MEMORY_CHAR_LIMIT", "USER_CHAR_LIMIT",
+    "TOOLS_ALLOWED", "MCP_DEFAULT", "VAULT_DIR", "VAULT_ALLOW", "VAULT_DAILY_DIR",
+    "WORKSPACE_DIR", "SOURCE_VERIFY", "VERIFY_AUTHORS", "DEFAULT_CTX", "MAX_TOOL_ROUNDS",
+})
+
+
+def _profile_override(name):
+    import profiles  # lazy: profiles imports config
+    p = profiles.current()
+    if p is None:
+        raise KeyError(name)
+    return p.overrides[name]
+
+
+class _ProfileAwareModule(types.ModuleType):
+    def __getattribute__(self, name):
+        if name in _PROFILE_KEYS:
+            try:
+                return _profile_override(name)
+            except KeyError:
+                pass
+        return super().__getattribute__(name)
+
+
+sys.modules[__name__].__class__ = _ProfileAwareModule
