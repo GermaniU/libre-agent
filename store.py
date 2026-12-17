@@ -185,29 +185,36 @@ def session_names(channel=None):
     return [name for name, raw in rows if ch == "all" or _session_channel(raw) == ch]
 
 
-def delete_all_sessions(channel=None):
+def delete_sessions_by_channel(channel=None):
     """Deletes all saved sessions ('all'), or only those of ``channel`` ('web' / 'telegram').
 
-    Returns the number of deleted sessions. Missing/empty channel means 'web', matching the
-    SPA's grouping rule; an unknown channel raises ValueError.
+    Returns the names actually deleted (empty list on failure, so callers never purge anything
+    for sessions that still exist). Missing/empty channel means 'web', matching the SPA's
+    grouping rule; an unknown channel raises ValueError.
     """
     ch = normalize_channel(channel)
     try:
         with _lock, _conn() as c:
             if ch == "all":
-                cur = c.execute("DELETE FROM sessions")
+                targets = [name for (name,) in c.execute("SELECT name FROM sessions").fetchall()]
+                c.execute("DELETE FROM sessions")
                 c.commit()
-                return cur.rowcount or 0
+                return targets
             rows = c.execute("SELECT name, data FROM sessions").fetchall()
             targets = [name for name, raw in rows if _session_channel(raw) == ch]
             if targets:
                 placeholders = ",".join("?" for _ in targets)
                 c.execute(f"DELETE FROM sessions WHERE name IN ({placeholders})", targets)
                 c.commit()
-            return len(targets)
+            return targets
     except Exception:
         log.warning("could not delete sessions (channel=%r)", channel, exc_info=True)
-        return 0
+        return []
+
+
+def delete_all_sessions(channel=None):
+    """Deletes sessions by channel and returns how many were deleted (see delete_sessions_by_channel)."""
+    return len(delete_sessions_by_channel(channel))
 
 
 def rename_session(old, new):

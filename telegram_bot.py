@@ -299,6 +299,8 @@ def handle_chat(chat, text):
     ):
         if ev["type"] == "done":
             result = ev
+        elif ev["type"] == "warning":
+            log.info("aviso del turno en Telegram: %s", ev.get("text", ""))
     if result["error"]:
         state["messages"].pop()  # keep the failed turn out of the history
         send(chat, result["reply"])

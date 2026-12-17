@@ -202,3 +202,54 @@ def test_api_sessions_devuelve_title(tmp_path, monkeypatch):
     r = client.get("/api/sessions")
     assert r.status_code == 200
     assert r.json()["Chat 1"]["title"] == "Saludo"
+
+
+def test_delete_sessions_by_channel_devuelve_nombres(tmp_path, monkeypatch):
+    _three_sessions(tmp_path, monkeypatch)
+    assert sorted(store.delete_sessions_by_channel("web")) == ["Chat 1", "Viejo"]
+    assert list(store.load_sessions()) == ["Telegram"]
+    assert sorted(store.delete_sessions_by_channel("all")) == ["Telegram"]
+
+
+class _FailingDeleteConn:
+    def __init__(self, real):
+        self._real = real
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def execute(self, sql, params=()):
+        if sql.strip().upper().startswith("DELETE"):
+            raise RuntimeError("database is locked")
+        return self._real.execute(sql, params)
+
+    def commit(self):
+        self._real.commit()
+
+
+def test_api_delete_no_purga_adjuntos_si_falla_el_delete(tmp_path, monkeypatch):
+    _three_sessions(tmp_path, monkeypatch)
+    real_conn = store._conn
+    monkeypatch.setattr(store, "_conn", lambda: _FailingDeleteConn(real_conn()))
+    purged = []
+    monkeypatch.setattr(api.uploads, "purge_session",
+                        lambda name, incognito=True: purged.append(name) or True)
+    client = TestClient(api.app)
+    r = client.delete("/api/sessions")
+    assert r.status_code == 200 and r.json()["deleted"] == 0
+    assert purged == []
+    assert len(store.load_sessions()) == 3
+
+
+def test_api_delete_purga_solo_sesiones_borradas(tmp_path, monkeypatch):
+    _three_sessions(tmp_path, monkeypatch)
+    purged = []
+    monkeypatch.setattr(api.uploads, "purge_session",
+                        lambda name, incognito=True: purged.append(name) or True)
+    client = TestClient(api.app)
+    r = client.delete("/api/sessions", params={"channel": "web"})
+    assert r.status_code == 200 and r.json()["deleted"] == 2
+    assert sorted(purged) == ["Chat 1", "Viejo"]
