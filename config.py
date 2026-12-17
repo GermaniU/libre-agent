@@ -1,7 +1,32 @@
 """Central LocalAgent configuration. Everything overridable via environment variable."""
+import logging
 import os
 import sys
 import types
+
+log = logging.getLogger("localagent.config")
+
+
+def _int_env(name, default):
+    raw = os.getenv(name)
+    if raw is None:
+        return default
+    try:
+        return int(raw)
+    except ValueError:
+        log.warning("invalid %s=%r, using default %s", name, raw, default)
+        return default
+
+
+def _float_env(name, default):
+    raw = os.getenv(name)
+    if raw is None:
+        return default
+    try:
+        return float(raw)
+    except ValueError:
+        log.warning("invalid %s=%r, using default %s", name, raw, default)
+        return default
 
 
 def _load_dotenv():
@@ -51,7 +76,7 @@ _DEFAULT_WS = "/mnt/c/Sites" if os.path.isdir("/mnt/c/Sites") else os.path.join(
 WORKSPACE_DIR = os.getenv("WORKSPACE_DIR", _DEFAULT_WS)
 
 # --- VRAM limit (set VRAM_GB to your GPU). Models > this threshold spill to CPU. ---
-VRAM_BYTES = int(float(os.getenv("VRAM_GB", "12")) * 1024**3)
+VRAM_BYTES = int(_float_env("VRAM_GB", 12.0) * 1024**3)
 # margin: leave ~1 GB for the runtime; only show models that fit comfortably
 FIT_BYTES = int(VRAM_BYTES * 0.92)
 
@@ -62,17 +87,17 @@ VISION_HINT = ("vl", "llava", "vision")
 DEFAULT_MODEL = os.getenv("DEFAULT_MODEL", "llama3.2")  # the UI auto-picks the first available if you don't have it
 # Fallback context window when the backend can't report one (e.g. llama.cpp models,
 # unknown to ollama). The A3B server runs at 32k, so that's a sane default.
-DEFAULT_CTX = int(os.getenv("DEFAULT_CTX", "32768"))
-DEFAULT_TOPK = int(os.getenv("RAG_TOPK", "6"))
+DEFAULT_CTX = _int_env("DEFAULT_CTX", 32768)
+DEFAULT_TOPK = _int_env("RAG_TOPK", 6)
 # Max model<->tool rounds per turn. The last round never offers tools, so the model always
 # closes with an answer; raise it for long multi-step tasks (each round = one model call).
-MAX_TOOL_ROUNDS = max(1, int(os.getenv("MAX_TOOL_ROUNDS", "6")))
+MAX_TOOL_ROUNDS = max(1, _int_env("MAX_TOOL_ROUNDS", 6))
 
 # Max chars per MCP tool description sent to the model. Lower it (e.g. 250) to shrink the
 # prompt when large MCPs (many tools) are active — faster prompt eval, slightly less guidance.
-MCP_TOOL_DESC_MAX = int(os.getenv("MCP_TOOL_DESC_MAX", "400"))
+MCP_TOOL_DESC_MAX = _int_env("MCP_TOOL_DESC_MAX", 400)
 # Max chars returned by a single tool execution before truncating to protect small-model context.
-MAX_TOOL_RESULT_CHARS = int(os.getenv("MAX_TOOL_RESULT_CHARS", "8000"))
+MAX_TOOL_RESULT_CHARS = _int_env("MAX_TOOL_RESULT_CHARS", 8000)
 # --- Hermes-style profile files (optional; everything off when unset) ---
 # Point LOCALAGENT_PROFILE_DIR at a folder with the same layout as a Hermes Agent profile:
 #   <dir>/SOUL.md, <dir>/memories/MEMORY.md, <dir>/memories/USER.md
@@ -87,10 +112,10 @@ MEMORY_BACKEND = (os.getenv("MEMORY_BACKEND", "file" if PROFILE_DIR else "mcp").
 MEMORY_DIR = os.path.expanduser(os.getenv(
     "MEMORY_DIR", os.path.join(PROFILE_DIR, "memories") if PROFILE_DIR else "").strip())
 # Max response tokens the Telegram bot requests (translated to options.num_predict).
-TELEGRAM_MAX_TOKENS = int(os.getenv("TELEGRAM_MAX_TOKENS", "8192"))
+TELEGRAM_MAX_TOKENS = _int_env("TELEGRAM_MAX_TOKENS", 8192)
 # Char budgets per file (Hermes defaults). Writes that would exceed them are refused.
-MEMORY_CHAR_LIMIT = int(os.getenv("MEMORY_CHAR_LIMIT", "2200"))
-USER_CHAR_LIMIT = int(os.getenv("USER_CHAR_LIMIT", "1375"))
+MEMORY_CHAR_LIMIT = _int_env("MEMORY_CHAR_LIMIT", 2200)
+USER_CHAR_LIMIT = _int_env("USER_CHAR_LIMIT", 1375)
 # Post-turn automatic fact extraction. Default ON for mcp, OFF for file: small local models
 # fill a tiny curated file with noise; with the file backend memory is written on request.
 MEMORY_AUTO_EXTRACT = os.getenv(
@@ -124,24 +149,24 @@ MCP_TOOLS_HIDDEN = {s.strip() for s in os.getenv(
 # SOUL. Absent = zero cost. Over the limit it's truncated when injected.
 AGENTS_PATH = os.path.expanduser(os.getenv(
     "AGENTS_PATH", os.path.join(PROFILE_DIR, "AGENTS.md") if PROFILE_DIR else "").strip())
-AGENTS_CHAR_LIMIT = int(os.getenv("AGENTS_CHAR_LIMIT", "8000"))
+AGENTS_CHAR_LIMIT = _int_env("AGENTS_CHAR_LIMIT", 8000)
 
 # --- Composer attachments (see uploads.py) ---
 # Where uploads go when no profile is active (legacy). With a profile: <profile>/uploads/.
 UPLOADS_DIR = os.path.expanduser(os.getenv(
     "UPLOADS_DIR", os.path.join(os.path.dirname(os.path.abspath(__file__)), "uploads")))
-UPLOAD_MAX_BYTES = int(float(os.getenv("UPLOAD_MAX_MB", "20")) * 1024 * 1024)
-UPLOAD_MAX_FILES = int(os.getenv("UPLOAD_MAX_FILES", "5"))  # per message
+UPLOAD_MAX_BYTES = int(_float_env("UPLOAD_MAX_MB", 20.0) * 1024 * 1024)
+UPLOAD_MAX_FILES = _int_env("UPLOAD_MAX_FILES", 5)  # per message
 # Text extracted from a file attachment is cut here before reaching the model.
-UPLOAD_TEXT_LIMIT = int(os.getenv("UPLOAD_TEXT_LIMIT", "40000"))
-UPLOAD_IMAGE_MAX_SIDE = int(os.getenv("UPLOAD_IMAGE_MAX_SIDE", "1600"))
+UPLOAD_TEXT_LIMIT = _int_env("UPLOAD_TEXT_LIMIT", 40000)
+UPLOAD_IMAGE_MAX_SIDE = _int_env("UPLOAD_IMAGE_MAX_SIDE", 1600)
 
 # --- Speech-to-text for the 🎙 button: any OpenAI-compatible /audio/transcriptions ---
 # (e.g. a local Whisper server). Unreachable = the mic button disables itself, no error.
 STT_URL = os.getenv("STT_URL", "http://127.0.0.1:8765/v1/audio/transcriptions")
 STT_MODEL = os.getenv("STT_MODEL", "whisper-1")
 STT_LANGUAGE = os.getenv("STT_LANGUAGE", "es")
-STT_TIMEOUT = int(os.getenv("STT_TIMEOUT", "120"))
+STT_TIMEOUT = _int_env("STT_TIMEOUT", 120)
 
 
 # --- Per-request profiles (see profiles.py) ---
