@@ -198,13 +198,12 @@ def save_session(name: str, req: SaveSessionRequest):
 @app.delete("/api/sessions")
 def delete_all_sessions(channel: str | None = None):
     try:
-        names = store.session_names(channel)
-        deleted = store.delete_all_sessions(channel)
+        names = store.delete_sessions_by_channel(channel)
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e)) from e
     for name in names:
         uploads.purge_session(name, incognito=False)
-    return {"ok": True, "deleted": deleted}
+    return {"ok": True, "deleted": len(names)}
 
 
 @app.delete("/api/sessions/{name}")
