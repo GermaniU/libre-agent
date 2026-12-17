@@ -142,8 +142,11 @@ def test_vault_scope_tools_disabled_with_allow(monkeypatch, tmp_path):
     monkeypatch.setattr(config, "VAULT_DIR", str(tmp_path))
     monkeypatch.setattr(config, "VAULT_ALLOW", ["Libros"])
     assert "no está disponible" in tools.vault_search("algo")
-    assert "no está disponible" in tools.vault_recent(3)
     assert "no está disponible" in tools.vault_pull()
+    # vault_recent ya NO se rechaza con VAULT_ALLOW: filtra al ámbito
+    # (cobertura completa en tests/test_vault_recent.py).
+    out = tools.vault_recent(3)
+    assert "no está disponible" not in out
 
 
 def test_vault_allow_blocks_other_folders(tmp_path, monkeypatch):

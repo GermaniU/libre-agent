@@ -913,12 +913,23 @@ function renderChat(act) {
   const msgs = act.messages || [];
   const empty = msgs.length === 0 && !state.sending;
   const isIncog = !!act.incognito;
-  const suggestions = [
-    'Resume las notas nuevas del vault de esta semana',
-    'Genera una landing HTML para el proyecto',
-    'Busca en la web novedades de Ollama',
-    'Explícame los hooks de pynput con ejemplos',
-  ];
+  // Sugerencias por perfil: SOLO prompts que las tools reales del perfil cumplen.
+  // estudio = vault paginado + diario MCP, sin web ni escritura. libre = web_search + write_html.
+  const PROFILE_SUGGESTIONS = {
+    estudio: [
+      '¿En qué etapa del programa voy y qué me toca esta semana?',
+      'Léeme el capítulo 2 del Enquiridión y cítalo textual',
+      'Resume mi diario de estudio de esta semana',
+      '¿Qué significa ser un masón según Wilmshurst?',
+    ],
+    libre: [
+      'Genera una landing HTML para el proyecto',
+      'Busca en la web novedades de Ollama',
+      'Resume lo que hemos hablado esta semana',
+      'Explícame los hooks de pynput con ejemplos',
+    ],
+  };
+  const suggestions = PROFILE_SUGGESTIONS[state.profile] || PROFILE_SUGGESTIONS.libre;
   return `
   <div data-screen-label="Conversación" style="flex:1;overflow-y:auto;min-height:0" id="chat-scroll">
     <div class="la-chat-col" style="max-width:var(--cw);margin:0 auto;padding:28px 24px 12px;min-width:0;display:flex;flex-direction:column;gap:24px">
@@ -932,7 +943,7 @@ function renderChat(act) {
           <h2 style="margin:0 0 6px;font-size:22px;font-weight:600;letter-spacing:-.02em">${isIncog ? 'Modo incógnito' : '¿En qué trabajamos hoy?'}</h2>
           <p style="margin:0 0 26px;font-size:13.5px;color:var(--tx3)">${isIncog
             ? 'Este chat es efímero: no se guarda en SQLite, no lee ni escribe memoria y no genera trazas.'
-            : `Todo corre local: ${esc(state.models.find(m => m.name === state.modelId)?.short || '...')}. Nada sale de tu máquina.`}</p>
+            : `Todo corre local: ${esc(state.models.find(m => m.name === state.modelId)?.short || '...')}. ${state.profile === 'libre' ? 'Solo las búsquedas web que pidas salen a internet; el resto no sale de tu máquina.' : 'Nada sale de tu máquina.'}`}</p>
           <div class="la-suggest-grid" style="display:grid;grid-template-columns:1fr 1fr;gap:10px;width:100%;max-width:560px">
             ${suggestions.map(t => `
               <button class="suggest-card" data-action="suggest" data-text="${esc(t)}" style="border:1px solid var(--bd);border-radius:12px;background:var(--bg1);color:var(--tx2);font-family:inherit;font-size:13px;line-height:1.45;padding:12px 14px;text-align:left;cursor:pointer;transition:border-color .12s">${esc(t)}</button>
