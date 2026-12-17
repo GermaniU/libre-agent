@@ -402,13 +402,12 @@ def _openai_context_budget(model, options):
 
 def _reserve_output_tokens(options, budget):
     opts = options or {}
-    n = opts.get("num_predict")
-    if n:
-        try:
-            return max(0, int(n))
-        except (TypeError, ValueError):
-            pass
-    return min(_OPENAI_DEFAULT_MAX_TOKENS, max(0, budget // 4))
+    n = opts.get("num_predict") or _OPENAI_DEFAULT_MAX_TOKENS
+    try:
+        n = max(0, int(n))
+    except (TypeError, ValueError):
+        n = _OPENAI_DEFAULT_MAX_TOKENS
+    return min(n, max(256, budget // 4))
 
 
 def _message_units(msgs):
@@ -433,12 +432,20 @@ def _message_units(msgs):
     return units
 
 
-def _fit_messages(model, messages, specs, options):
+_CTX_SAFETY = 1.1  # chars//4 underestimates Spanish/code, so leave a 10 % margin
+
+
+def _prompt_tokens(msgs, specs):
+    return int((_messages_tokens(msgs) + _specs_tokens(specs)) * _CTX_SAFETY)
+
+
+def _fit_messages(model, messages, specs, options, extra_msgs=None):
     """Drop the oldest history units until the request fits the context budget.
 
     Budget is ``num_ctx`` when the user picked one, else the model's context limit.
     System messages and the unit containing the last user message (plus everything after
-    it, i.e. the active tool loop) are never trimmed. Returns (messages, dropped, budget).
+    it, i.e. the active tool loop) are never trimmed. ``extra_msgs`` (e.g. the final-round
+    nudge) are counted in the budget without being trimmed. Returns (messages, dropped, budget).
     """
     sys_end = 0
     while sys_end < len(messages) and messages[sys_end].get("role") == "system":
@@ -454,15 +461,16 @@ def _fit_messages(model, messages, specs, options):
     keep_idx = len(units) - 1
     if last_user >= 0:
         keep_idx = next(i for i, (s, e) in enumerate(units) if s <= last_user < e)
-    if keep_idx == 0:
-        return messages, 0, None
 
     budget = _openai_context_budget(model, options)
-    fixed = _specs_tokens(specs) + _reserve_output_tokens(options, budget)
+    reserve = _reserve_output_tokens(options, budget)
+    extra = list(extra_msgs or [])
 
     def fits(msgs):
-        return _messages_tokens(msgs) + fixed <= budget
+        return _prompt_tokens(msgs + extra, specs) + reserve <= budget
 
+    if keep_idx == 0:
+        return messages, 0, budget
     if fits(messages):
         return messages, 0, budget
     drop_units = 0
@@ -482,6 +490,33 @@ def _fit_messages(model, messages, specs, options):
     return sys_msgs + kept_rest, dropped, budget
 
 
+def _fit_messages_info(model, messages, specs, options, extra_msgs=None):
+    """Like _fit_messages, plus whether the kept prompt still fits the budget."""
+    fitted, dropped, budget = _fit_messages(model, messages, specs, options, extra_msgs)
+    if budget is None:
+        return fitted, dropped, budget, True
+    reserve = _reserve_output_tokens(options, budget)
+    extra = list(extra_msgs or [])
+    ok = _prompt_tokens(fitted + extra, specs) + reserve <= budget
+    return fitted, dropped, budget, ok
+
+
+def _payload_max_tokens(messages, specs, options, budget):
+    """max_tokens capped to whatever room is left in the prompt budget (floor 256)."""
+    opts = options or {}
+    n = opts.get("num_predict")
+    if not n:
+        return None
+    try:
+        n = int(n)
+    except (TypeError, ValueError):
+        return None
+    if not budget:
+        return n
+    room = budget - _prompt_tokens(messages, specs)
+    return max(256, min(n, room))
+
+
 def _fmt_context(n):
     if n >= 1024:
         return f"{n // 1024}k" if n % 1024 == 0 else f"{round(n / 1024)}k"
@@ -494,22 +529,37 @@ def _trim_warning(dropped, budget):
             f"{_fmt_context(budget)} de contexto")
 
 
-def _emit_trim_warning(on_warning, dropped, budget):
-    if not dropped:
+def _no_fit_warning(budget):
+    return (f"Este turno no cabe en {_fmt_context(budget)} de contexto: "
+            "sube Contexto o baja Máx. tokens en ⚙.")
+
+
+def _turn_warning(dropped, budget, no_fit):
+    if no_fit and budget:
+        return _no_fit_warning(budget)
+    if dropped:
+        return _trim_warning(dropped, budget)
+    return None
+
+
+def _emit_warning(on_warning, dropped, budget, no_fit):
+    msg = _turn_warning(dropped, budget, no_fit)
+    if not msg:
         return
-    msg = _trim_warning(dropped, budget)
     if on_warning:
         on_warning(msg)
     else:
         log.warning(msg)
 
 
-def _openai_payload(model, messages, temperature, options, think=None):
+def _openai_payload(model, messages, temperature, options, think=None, max_tokens=None):
     payload = {"model": model, "messages": messages, "temperature": temperature}
     opts = options or {}
     if opts.get("top_p") is not None:
         payload["top_p"] = opts["top_p"]
-    if opts.get("num_predict"):
+    if max_tokens is not None:
+        payload["max_tokens"] = max_tokens
+    elif opts.get("num_predict"):
         payload["max_tokens"] = opts["num_predict"]
     # think=None -> model default; only an explicit False disables reasoning. Disabling it
     # on None broke tool-call synthesis (tool ran, empty reply). Qwen reads this via its template.
@@ -726,15 +776,24 @@ def _openai_stream(base, model, messages, temperature=0.4, options=None, think=N
     calls_log = []
     seen = set()
     usage = {"total": 0, "ctx": 0, "rounds": 0, "gen": 0}
+    trim_dropped, trim_budget, no_fit = 0, None, False
     for _round in range(max_rounds):
         # última ronda: no ofrecer tools → el modelo DEBE sintetizar una respuesta con lo
         # que ya juntó, en vez de seguir llamando tools y morir en "corté el loop".
         _specs = specs if _round < max_rounds - 1 else None
         is_final = bool(specs and _round == max_rounds - 1 and calls_log)
-        msgs, dropped, budget = _fit_messages(model, msgs, _specs, options)
-        if dropped:
-            yield ("warning", _trim_warning(dropped, budget))
-        payload = _openai_payload(model, _round_messages(msgs, is_final), temperature, options, think)
+        nudge = [{"role": "user", "content": _FINAL_SYNTHESIS_NUDGE}] if is_final else None
+        msgs, dropped, budget, fits = _fit_messages_info(
+            model, msgs, _specs, options, nudge)
+        trim_dropped += dropped
+        if budget:
+            trim_budget = budget
+        if not fits:
+            no_fit = True
+        round_msgs = _round_messages(msgs, is_final)
+        payload = _openai_payload(
+            model, round_msgs, temperature, options, think,
+            max_tokens=_payload_max_tokens(round_msgs, _specs, options, budget))
         payload["stream"] = True
         payload["stream_options"] = {"include_usage": True}
         if _specs:
@@ -746,12 +805,16 @@ def _openai_stream(base, model, messages, temperature=0.4, options=None, think=N
         calls = _openai_collect_calls(streamed, content, _specs)
         if not calls:
             if is_final and _needs_synthesis_fallback(content, "".join(reasoning)):
-                fb_msgs, fb_dropped, fb_budget = _fit_messages(
+                fb_msgs, fb_dropped, fb_budget, fb_fits = _fit_messages_info(
                     model, _build_synthesis_messages(messages, calls_log), None, options)
-                if fb_dropped:
-                    yield ("warning", _trim_warning(fb_dropped, fb_budget))
+                trim_dropped += fb_dropped
+                if fb_budget:
+                    trim_budget = fb_budget
+                if not fb_fits:
+                    no_fit = True
                 fb_payload = _openai_payload(
-                    model, fb_msgs, temperature, options, think)
+                    model, fb_msgs, temperature, options, think,
+                    max_tokens=_payload_max_tokens(fb_msgs, None, options, fb_budget))
                 fb_payload["stream"] = True
                 fb_payload["stream_options"] = {"include_usage": True}
                 content, fb_reasoning, _, fb_u = yield from _openai_stream_once(
@@ -759,6 +822,9 @@ def _openai_stream(base, model, messages, temperature=0.4, options=None, think=N
                 reasoning.extend(fb_reasoning)
                 _merge_openai_usage(usage, fb_u)
                 usage["rounds"] += 1
+            warn = _turn_warning(trim_dropped, trim_budget, no_fit)
+            if warn:
+                yield ("warning", warn)
             reply = _strip_tool_call_markup(content) if calls_log else content
             yield ("done", {"reply": reply or "".join(reasoning), "calls": calls_log, "usage": usage})
             return
@@ -770,6 +836,9 @@ def _openai_stream(base, model, messages, temperature=0.4, options=None, think=N
             calls_log.append({"tool": c["name"], "args": c["args"], "result": result})
             yield ("tool_result", (c["name"], result))
             msgs.append({"role": "tool", "tool_call_id": oai[i]["id"], "content": str(result)})
+    warn = _turn_warning(trim_dropped, trim_budget, no_fit)
+    if warn:
+        yield ("warning", warn)
     yield ("done", {"reply": "⚠️ Corté el loop: máximo de rondas de tools.",
                     "calls": calls_log, "usage": usage})
 
@@ -787,13 +856,23 @@ def _openai_call(base, model, messages, temperature=0.4, options=None, think=Non
     calls_log = []
     seen = set()
     usage = {"total": 0, "ctx": 0, "rounds": 0, "gen": 0}
+    trim_dropped, trim_budget, no_fit = 0, None, False
     for _round in range(max_rounds):
         # última ronda: sin tools → obliga a sintetizar respuesta (no "corté el loop").
         _specs = specs if _round < max_rounds - 1 else None
         is_final = bool(specs and _round == max_rounds - 1 and calls_log)
-        msgs, dropped, budget = _fit_messages(model, msgs, _specs, options)
-        _emit_trim_warning(on_warning, dropped, budget)
-        payload = _openai_payload(model, _round_messages(msgs, is_final), temperature, options, think)
+        nudge = [{"role": "user", "content": _FINAL_SYNTHESIS_NUDGE}] if is_final else None
+        msgs, dropped, budget, fits = _fit_messages_info(
+            model, msgs, _specs, options, nudge)
+        trim_dropped += dropped
+        if budget:
+            trim_budget = budget
+        if not fits:
+            no_fit = True
+        round_msgs = _round_messages(msgs, is_final)
+        payload = _openai_payload(
+            model, round_msgs, temperature, options, think,
+            max_tokens=_payload_max_tokens(round_msgs, _specs, options, budget))
         if _specs:
             payload["tools"] = _specs
         r = requests.post(f"{base}/chat/completions", json=payload, timeout=600)
@@ -820,16 +899,23 @@ def _openai_call(base, model, messages, temperature=0.4, options=None, think=Non
                      for tc in _parse_text_tool_calls(content, _specs)]
         if not calls:
             if is_final and _needs_synthesis_fallback(content):
-                fb_msgs, fb_dropped, fb_budget = _fit_messages(
+                fb_msgs, fb_dropped, fb_budget, fb_fits = _fit_messages_info(
                     model, _build_synthesis_messages(messages, calls_log), None, options)
-                _emit_trim_warning(on_warning, fb_dropped, fb_budget)
-                fb_payload = _openai_payload(model, fb_msgs, temperature, options, think)
+                trim_dropped += fb_dropped
+                if fb_budget:
+                    trim_budget = fb_budget
+                if not fb_fits:
+                    no_fit = True
+                fb_payload = _openai_payload(
+                    model, fb_msgs, temperature, options, think,
+                    max_tokens=_payload_max_tokens(fb_msgs, None, options, fb_budget))
                 fb_r = requests.post(f"{base}/chat/completions", json=fb_payload, timeout=600)
                 fb_r.raise_for_status()
                 fb_d = fb_r.json()
                 _merge_openai_usage(usage, fb_d.get("usage"))
                 usage["rounds"] += 1
                 content = (fb_d["choices"][0]["message"].get("content") or "")
+            _emit_warning(on_warning, trim_dropped, trim_budget, no_fit)
             reply = _strip_tool_call_markup(content) if calls_log else content
             return reply, calls_log, usage
         oai = _openai_assistant_turn(calls)
@@ -840,6 +926,7 @@ def _openai_call(base, model, messages, temperature=0.4, options=None, think=Non
             result = _run_tool(c["name"], c["args"], bridge, seen)
             calls_log.append({"tool": c["name"], "args": c["args"], "result": result})
             msgs.append({"role": "tool", "tool_call_id": oai[i]["id"], "content": str(result)})
+    _emit_warning(on_warning, trim_dropped, trim_budget, no_fit)
     return "⚠️ Corté el loop: máximo de rondas de tools.", calls_log, usage
 
 

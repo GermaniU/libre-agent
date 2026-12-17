@@ -2424,6 +2424,23 @@ let _toastTimer = null;
 function showToast(text, ms = 2400) {
   state.toast = text;
   clearTimeout(_toastTimer);
+  const root = $('#root');
+  if (state.sending && root) {
+    // durante el streaming no re-renderizamos todo el DOM (parpadeo): solo el nodo del toast
+    let node = root.querySelector('.toast');
+    if (!node) {
+      node = document.createElement('div');
+      node.className = 'toast';
+      node.setAttribute('role', 'status');
+      root.appendChild(node);
+    }
+    node.textContent = text;
+    _toastTimer = setTimeout(() => {
+      state.toast = null;
+      node.remove();
+    }, ms);
+    return;
+  }
   render();
   _toastTimer = setTimeout(() => { state.toast = null; render(); }, ms);
 }
