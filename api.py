@@ -954,6 +954,8 @@ def chat(req: ChatRequest):
         if req.num_ctx:
             opts["num_ctx"] = req.num_ctx
 
+        first_turn = sum(1 for m in sess["messages"] if m.get("role") == "user") == 1
+
         # the shared turn loop; this gateway only translates events to NDJSON + persists
         reply, calls_log, usage, meta, saved_facts, err_msg = "", [], {}, None, [], None
         partial, finished = [], False
@@ -989,12 +991,21 @@ def chat(req: ChatRequest):
         finally:
             # persist even if the client disconnected mid-stream (the generator gets closed
             # at a yield): otherwise the user's message and the partial reply are lost.
-            # In incognito mode we never persist to SQLite.
-            if not finished:
-                reply = "".join(partial).strip()
-                reply = (reply + "\n\n" if reply else "") + "⚠️ Respuesta interrumpida."
+            # In incognito mode we never persist to SQLite. The interruption is stored as a
+            # flag on the message (not glued into the reply text); a trivial partial reply
+            # (< 3 chars) is not kept as an answer.
+            interrupted = not finished
+            auto_title = None
+            if interrupted:
+                partial_text = "".join(partial).strip()
+                reply = partial_text if len(partial_text) >= 3 else ""
             if not req.incognito:
-                _persist_turn(sess_name, sess, reply, calls_log, usage, saved_facts)
+                _persist_turn(sess_name, sess, reply, calls_log, usage, saved_facts,
+                              interrupted=interrupted)
+                if first_turn:
+                    title = store.derive_title(req.message)
+                    if title and store.set_session_title(sess_name, title):
+                        auto_title = title
 
         yield _event("done", {
             "reply": reply,
@@ -1003,6 +1014,8 @@ def chat(req: ChatRequest):
             "meta": meta,
             "saved_facts": saved_facts,
             "error": err_msg,
+            "interrupted": interrupted,
+            "title": auto_title,
         })
 
     # bind_iter: every next() and the final close() of the generator run in THIS request's
@@ -1012,12 +1025,15 @@ def chat(req: ChatRequest):
                              media_type="application/x-ndjson")
 
 
-def _persist_turn(name, sess, reply, calls_log, usage, saved_facts):
+def _persist_turn(name, sess, reply, calls_log, usage, saved_facts, interrupted=False):
     """Append the assistant reply (+ its tool calls / saved memories) and save the session."""
     sess["tokens"] = sess.get("tokens", 0) + usage.get("total", 0)
     sess["ctx"] = usage.get("ctx", sess.get("ctx", 0))
     idx = len(sess["messages"])
-    sess["messages"].append({"role": "assistant", "content": reply})
+    msg = {"role": "assistant", "content": reply}
+    if interrupted:
+        msg["interrupted"] = True
+    sess["messages"].append(msg)
     if calls_log:
         sess.setdefault("tools", {})[str(idx)] = calls_log
     if saved_facts:
