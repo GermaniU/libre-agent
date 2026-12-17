@@ -93,3 +93,21 @@ def test_delete_all_sessions_endpoint(tmp_path, monkeypatch):
     res = api.delete_all_sessions("web")
     assert res == {"ok": True, "deleted": 1}
     assert list(store.load_sessions().keys()) == ["Telegram"]
+
+
+def test_warning_del_turno_llega_al_navegador(tmp_path, monkeypatch):
+    """run_turn's warning events (e.g. history trimmed to fit the context) reach the NDJSON."""
+    monkeypatch.setattr(store, "DB", str(tmp_path / "t.db"))
+    monkeypatch.setattr(api, "StreamingResponse", lambda gen, media_type=None: gen)
+    monkeypatch.setattr(agent, "load_soul", lambda: "soul")
+
+    def fake_turn(*a, **k):
+        yield {"type": "warning", "text": "Recorté 4 mensajes antiguos para caber en 4k de contexto"}
+        yield {"type": "done", "reply": "ok", "calls": [], "usage": {}, "meta": {},
+               "saved_facts": [], "error": None}
+
+    monkeypatch.setattr(agent, "run_turn", fake_turn)
+    events = [json.loads(line) for line in api.chat(api.ChatRequest(session="s", message="hi",
+                                                                    model="m"))]
+    assert {"type": "warning",
+            "text": "Recorté 4 mensajes antiguos para caber en 4k de contexto"} in events

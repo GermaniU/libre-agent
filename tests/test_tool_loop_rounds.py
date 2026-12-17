@@ -130,6 +130,9 @@ def _openai_body(content="", tool_calls=None):
 
 def test_openai_json_truncado_no_ejecuta_con_args_vacios(executed, monkeypatch):
     payloads = []
+    # single-turn prompt: budget is evaluated even when nothing is trimmed, so avoid
+    # context_limit hitting the fake requests.post used for chat completions
+    monkeypatch.setattr(clients, "context_limit", lambda m: 8192)
     truncated = [{"function": {"name": "write_file", "arguments": '{"path": "a.txt", "conte'}}]
     monkeypatch.setattr(clients.requests, "post", _openai_post(
         [_openai_body(tool_calls=truncated), _openai_body("listo")], payloads))
