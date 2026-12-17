@@ -1,4 +1,6 @@
 """Round-trip de persistencia de sesiones (store.py) contra una DB temporal."""
+import sqlite3
+
 import pytest
 from fastapi.testclient import TestClient
 
@@ -137,6 +139,69 @@ def test_api_delete_sessions_canal_desconocido_400(tmp_path, monkeypatch):
     r = client.delete("/api/sessions", params={"channel": "foo"})
     assert r.status_code == 400
     assert len(store.load_sessions()) == 3
+
+
+def test_derive_title_primera_linea_sin_markdown():
+    assert store.derive_title("# Hola **mundo**\nresto") == "Hola mundo"
+    assert store.derive_title("- [link](http://x) con `código`") == "link con código"
+
+
+def test_derive_title_corta_en_palabra_a_48_con_elipsis():
+    prompt = "una " * 30
+    title = store.derive_title(prompt)
+    assert len(title) <= 48
+    assert title.endswith("…")
+    assert not title[:-1].endswith(" ")
+    assert prompt.startswith(title[:-1])
+
+
+def test_derive_title_vacio():
+    assert store.derive_title("   ") == ""
+    assert store.derive_title("###") == ""
+
+
+def test_migracion_tabla_vieja_sin_title(tmp_path, monkeypatch):
+    _tmp_db(tmp_path, monkeypatch)
+    db = tmp_path / "test.db"
+    with sqlite3.connect(db) as c:
+        c.execute("CREATE TABLE sessions (name TEXT PRIMARY KEY, data TEXT, updated REAL)")
+        c.execute("INSERT INTO sessions VALUES ('vieja', '{\"messages\": []}', 1)")
+    assert store.load_sessions() == {"vieja": {"messages": []}}
+    cols = {r[1] for r in sqlite3.connect(db).execute("PRAGMA table_info(sessions)")}
+    assert "title" in cols
+    store.save_session("vieja", {"messages": [{"role": "user", "content": "x"}]})
+    assert store.set_session_title("vieja", "Título") is True
+    assert store.load_sessions()["vieja"]["title"] == "Título"
+
+
+def test_title_persiste_y_no_lo_pisa_un_save(tmp_path, monkeypatch):
+    _tmp_db(tmp_path, monkeypatch)
+    store.save_session("a", {"messages": []})
+    assert store.set_session_title("a", "Mi charla") is True
+    store.save_session("a", {"messages": [{"role": "user", "content": "hola"}], "title": "falso"})
+    assert store.load_session("a")["title"] == "Mi charla"
+    assert store.load_sessions()["a"]["title"] == "Mi charla"
+
+
+def test_rename_manual_tiene_prioridad_sobre_el_titulo_automatico(tmp_path, monkeypatch):
+    _tmp_db(tmp_path, monkeypatch)
+    store.save_session("Chat 1", {"messages": []})
+    assert store.set_session_title("Chat 1", "Auto") is True
+    assert store.rename_session("Chat 1", "Mi nombre") is True
+    assert store.load_session("Mi nombre")["title"] == "Mi nombre"
+    # un título automático posterior no pisa la renombrada a mano
+    assert store.set_session_title("Mi nombre", "Otro") is False
+    assert store.load_session("Mi nombre")["title"] == "Mi nombre"
+
+
+def test_api_sessions_devuelve_title(tmp_path, monkeypatch):
+    _tmp_db(tmp_path, monkeypatch)
+    store.save_session("Chat 1", {"messages": []})
+    store.set_session_title("Chat 1", "Saludo")
+    client = TestClient(api.app)
+    r = client.get("/api/sessions")
+    assert r.status_code == 200
+    assert r.json()["Chat 1"]["title"] == "Saludo"
 
 
 def test_delete_sessions_by_channel_devuelve_nombres(tmp_path, monkeypatch):

@@ -547,6 +547,10 @@ function typesetMath() {
   } catch (e) { /* formula inválida: se deja el texto crudo */ }
 }
 
+function sessionLabel(name, sess) {
+  return (sess && sess.title) ? sess.title : name;
+}
+
 function renderSidebar() {
   // most-recently-used first (like ChatGPT/Claude): new/active chats bubble to the top,
   // and the list stays stable instead of looking scrambled by number
@@ -554,6 +558,7 @@ function renderSidebar() {
   const allSessions = Object.entries(state.sessions).sort((a, b) => (b[1].updated || 0) - (a[1].updated || 0));
   const sessions = q
     ? allSessions.filter(([name, sess]) =>
+        sessionLabel(name, sess).toLowerCase().includes(q) ||
         name.toLowerCase().includes(q) || lastMsgPreview(sess).toLowerCase().includes(q))
     : allSessions;
   const activeId = state.activeId;
@@ -573,8 +578,9 @@ function renderSidebar() {
       </button>
       ${allSessions.map(([name, sess]) => {
         const active = name === activeId;
+        const label = sessionLabel(name, sess);
         const borderCol = active ? (sess.incognito ? 'var(--inc)' : 'var(--ac)') : 'var(--bd)';
-        return `<button data-action="selectSpace" data-id="${esc(name)}" title="${esc(name)}" aria-label="${esc(name)}" style="width:36px;height:36px;border-radius:10px;border:1px solid ${borderCol};background:${active ? 'var(--bg3)' : 'transparent'};color:${sess.incognito ? 'var(--inc)' : (active ? 'var(--tx)' : 'var(--tx2)')};font-family:inherit;font-size:13px;font-weight:600;cursor:pointer">${sess.incognito ? '🕶' : esc(name.trim().charAt(0).toUpperCase())}</button>`;
+        return `<button data-action="selectSpace" data-id="${esc(name)}" title="${esc(label)}" aria-label="${esc(label)}" style="width:36px;height:36px;border-radius:10px;border:1px solid ${borderCol};background:${active ? 'var(--bg3)' : 'transparent'};color:${sess.incognito ? 'var(--inc)' : (active ? 'var(--tx)' : 'var(--tx2)')};font-family:inherit;font-size:13px;font-weight:600;cursor:pointer">${sess.incognito ? '🕶' : esc(label.trim().charAt(0).toUpperCase())}</button>`;
       }).join('')}
       <div style="flex:1"></div>
       <button class="icon-btn" data-action="openCfg" aria-label="Configuración" title="Configuración" style="width:32px;height:32px;border:none;background:transparent;color:var(--tx3);border-radius:8px;cursor:pointer;display:flex;align-items:center;justify-content:center;margin-bottom:4px">
@@ -659,6 +665,7 @@ function renderSpaceGroups(sessions, activeId) {
 function renderSpaceRow(name, sess, active) {
   const renaming = state.renamingId === name;
   const menuOpen = state.menuId === name;
+  const label = sessionLabel(name, sess);
   const sub = lastMsgPreview(sess);
   return `
   <div style="position:relative;margin:0 8px">
@@ -667,7 +674,7 @@ function renderSpaceRow(name, sess, active) {
     ` : `
       <div class="sb-row${active ? ' active' : ''}" role="button" tabindex="0" data-action="selectSpace" data-id="${esc(name)}" style="display:flex;align-items:center;gap:8px;padding:7px 8px 7px 10px;border-radius:10px;cursor:pointer;background:${active ? 'var(--bg3)' : 'transparent'};transition:background .12s">
         <div style="flex:1;min-width:0">
-          <div style="font-size:13.5px;font-weight:500;color:${sess.incognito ? 'var(--inc)' : (active ? 'var(--tx)' : 'var(--tx2)')};white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(name)}</div>
+          <div style="font-size:13.5px;font-weight:500;color:${sess.incognito ? 'var(--inc)' : (active ? 'var(--tx)' : 'var(--tx2)')};white-space:nowrap;overflow:hidden;text-overflow:ellipsis" title="${esc(label)}">${esc(label)}</div>
           <div style="font-size:11.5px;color:var(--tx3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:1px">${esc(sub)}</div>
         </div>
         <span style="font-size:10.5px;color:var(--tx3);flex:none">${esc(formatTime(sess.updated))}</span>
@@ -701,6 +708,7 @@ function lastMsgPreview(sess) {
   const msgs = sess?.messages || [];
   if (!msgs.length) return 'Sin mensajes';
   const last = msgs[msgs.length - 1];
+  if (!last.content && last.interrupted) return 'Respuesta interrumpida.';
   return (last.content || '').slice(0, 45).replace(/\n/g, ' ') + ((last.content || '').length > 45 ? '…' : '');
 }
 
@@ -721,7 +729,7 @@ function modelStatus() {
 function toolsSummary() {
   const isIncog = !!state.sessions[state.activeId]?.incognito;
   const toolsOn = ['web', 'vault', 'html', 'workspace'].filter(k => capOn(k, isIncog)).length;
-  return `${toolsOn} tool${toolsOn === 1 ? '' : 's'} · ${state.selectedMcps.length} MCP`;
+  return `${toolsOn} tool${toolsOn === 1 ? '' : 's'} activa${toolsOn === 1 ? '' : 's'} · ${state.selectedMcps.length} MCP`;
 }
 
 function activeProfileInfo() {
@@ -803,7 +811,7 @@ function renderHeader(act) {
   const ctxUsed = Math.min(act.ctx || 0, ctxMax);
   const ctxRatio = ctxUsed / ctxMax;
   const ctxLabel = `${ctxUsed >= 1000 ? (ctxUsed / 1000).toFixed(1) + 'k' : ctxUsed} / ${ctxMax >= 1000 ? (ctxMax / 1000).toFixed(0) + 'k' : ctxMax} ctx`;
-  const activeName = state.activeId || 'Sin espacio';
+  const activeName = state.activeId ? sessionLabel(state.activeId, act) : 'Sin espacio';
   const ctxColor = ctxRatio > 0.85 ? 'var(--err)' : ctxRatio > 0.6 ? 'var(--cn)' : 'var(--ac)';
   const isIncog = !!act.incognito;
   const hasMsgs = (act.messages || []).length > 0;
@@ -996,7 +1004,13 @@ function renderMessage(m, idx, sess) {
         <div style="flex:1">
           <div style="font-size:14px;font-weight:600;color:var(--err);margin-bottom:3px">Modelo no disponible</div>
           <div style="font-size:13.5px;line-height:1.55;color:var(--tx2)">${esc(m.content)}</div>
+          <button class="la-btn" data-action="retryMsg" data-idx="${idx}" ${state.sending ? 'disabled' : ''} style="margin-top:10px;height:26px;padding:0 10px;border-color:var(--err);color:var(--err)">Reintentar</button>
         </div>
+      </div>
+    ` : ''}
+    ${m.interrupted ? `
+      <div role="status" style="border:1px solid var(--cn);background:rgba(232,179,104,.07);color:var(--tx2);border-radius:10px;padding:9px 12px;font-size:12.5px;display:flex;align-items:center;gap:8px">
+        <span aria-hidden="true">⚠️</span><span>Respuesta interrumpida.</span>
       </div>
     ` : ''}
     ${m.think ? `
@@ -1016,7 +1030,7 @@ function renderMessage(m, idx, sess) {
         <span style="width:6px;height:6px;border-radius:50%;background:var(--tx3);animation:lcBlink 1.2s infinite .4s"></span>
       </div>
     ` : ''}
-    ${m.content ? `
+    ${m.content && !m.error ? `
       <div class="msg-text" ${m.streaming ? 'id="stream-content"' : ''} style="font-size:15px;line-height:1.65;color:var(--tx)">${body}${m.streaming ? STREAM_CURSOR : ''}</div>
     ` : ''}
     ${calls.length ? `
@@ -1292,7 +1306,7 @@ function renderAdvanced() {
             <span style="display:block;font-size:13px;font-weight:500;color:var(--tx2);margin-bottom:6px">Máx. tokens</span>
             <input data-input="maxtok" type="number" value="${state.maxTok}" style="width:100%;height:36px;border:1px solid var(--bd);border-radius:9px;background:var(--bg2);color:var(--tx);font-family:'IBM Plex Mono',monospace;font-size:13px;padding:0 10px">
           </label>
-          <label style="display:block" title="Ventana de contexto (num_ctx): cuánta conversación y resultados de tools recuerda el modelo en una sola llamada. Más contexto = más memoria pero más VRAM.">
+          <label style="display:block" title="Ventana de contexto: cuánta conversación y resultados de tools recuerda el modelo en una sola llamada. Con Ollama se envía como num_ctx (más contexto = más memoria pero más VRAM). Con MLX/llama.cpp el límite lo aplica LocalAgent recortando el historial más antiguo antes de cada llamada; «Auto» usa DEFAULT_CTX (32k por defecto).">
             <span style="display:block;font-size:13px;font-weight:500;color:var(--tx2);margin-bottom:6px">Contexto</span>
             <select data-input="ctx" style="width:100%;height:36px;border:1px solid var(--bd);border-radius:9px;background:var(--bg2);color:var(--tx);font-family:'IBM Plex Mono',monospace;font-size:13px;padding:0 8px">
               ${['auto', '4k', '8k', '16k', '32k', '64k', '128k'].map(v => {
@@ -2062,7 +2076,7 @@ function attachEvents() {
       case 'startRename':
         e.stopPropagation();
         state.renamingId = id;
-        state.renameVal = id;
+        state.renameVal = sessionLabel(id, state.sessions[id]);
         state.menuId = null;
         render();
         setTimeout(() => $('[data-input="rename"]')?.focus(), 0);
@@ -2145,6 +2159,7 @@ function attachEvents() {
         break;
       case 'send': sendMessage(); break;
       case 'stop': stopMessage(); break;
+      case 'retryMsg': await retryMessage(idx); break;
       case 'compact': state.moreMenu = false; compactChat(); break;
       case 'toggleAutoCompact': state.autoCompact = !state.autoCompact; savePrefs(); render(); break;
       case 'suggest':
@@ -2424,6 +2439,23 @@ let _toastTimer = null;
 function showToast(text, ms = 2400) {
   state.toast = text;
   clearTimeout(_toastTimer);
+  const root = $('#root');
+  if (state.sending && root) {
+    // durante el streaming no re-renderizamos todo el DOM (parpadeo): solo el nodo del toast
+    let node = root.querySelector('.toast');
+    if (!node) {
+      node = document.createElement('div');
+      node.className = 'toast';
+      node.setAttribute('role', 'status');
+      root.appendChild(node);
+    }
+    node.textContent = text;
+    _toastTimer = setTimeout(() => {
+      state.toast = null;
+      node.remove();
+    }, ms);
+    return;
+  }
   render();
   _toastTimer = setTimeout(() => { state.toast = null; render(); }, ms);
 }
@@ -2667,31 +2699,20 @@ async function compactChat() {
 function deriveTitle(prompt) {
   const clean = String(prompt || '')
     .split('\n')[0]
-    .replace(/^[#*>`\-\s]+/, '')
+    .replace(/!\[([^\]]*)\]\([^)]*\)/g, '$1')
+    .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
+    .replace(/`+([^`]*)`+/g, '$1')
+    .replace(/^\s*(?:[-+*]|\d+[.)])\s+/, '')
+    .replace(/[#*_~`>]+/g, '')
     .replace(/\s+/g, ' ')
     .trim();
   if (!clean) return '';
-  if (clean.length <= 36) return clean;
-  const cut = clean.slice(0, 36);
+  if (clean.length <= 48) return clean;
+  let cut = clean.slice(0, 47).replace(/\s+$/, '');
   const sp = cut.lastIndexOf(' ');
-  return (sp > 16 ? cut.slice(0, sp) : cut).trim() + '…';
-}
-
-async function autoTitleIfDefault(name, prompt) {
-  const sess = state.sessions[name];
-  if (!sess || sess.incognito || !/^Chat \d+$/.test(name)) return;
-  if ((sess.messages || []).filter(m => m.role === 'user').length !== 1) return;
-  let candidate = deriveTitle(prompt);
-  if (!candidate || candidate === name) return;
-  if (state.sessions[candidate]) candidate = `${candidate} (${name.split(' ')[1]})`;
-  if (state.sessions[candidate]) return;
-  try {
-    await renameSession(name, candidate);
-    moveSoulOverride(name, candidate);
-    delete state.sessions[name];
-    state.sessions[candidate] = sess;
-    if (state.activeId === name) state.activeId = candidate;
-  } catch { /* ignore collision */ }
+  if (sp > 0) cut = cut.slice(0, sp);
+  cut = cut.replace(/[ .,;:]+$/, '');
+  return cut + '…';
 }
 
 async function commitRename(oldName) {
@@ -2704,6 +2725,7 @@ async function commitRename(oldName) {
     moveSoulOverride(oldName, newName);
     const sess = state.sessions[oldName];
     delete state.sessions[oldName];
+    if (sess) sess.title = newName;
     state.sessions[newName] = sess;
     state.activeId = newName;
   } catch (e) {
@@ -2734,7 +2756,7 @@ function deleteSpace(name) {
   state.modal = {
     kind: 'confirm',
     title: 'Borrar conversación',
-    body: `¿Seguro que quieres borrar "${name}"? Esta acción no se puede deshacer.`,
+    body: `¿Seguro que quieres borrar "${sessionLabel(name, sess)}"? Esta acción no se puede deshacer.`,
     confirmLabel: 'Borrar',
     danger: true,
     onConfirm: doDelete,
@@ -4028,55 +4050,50 @@ async function finishRecording() {
 }
 
 // ----------------------------------------------------------------- streaming chat
-async function sendMessage() {
-  const text = state.draft.trim();
-  // block while compacting: both would write the same session (race)
-  if (!canSendNow()) return;
-  if (!state.activeId) await newChat();
-  if (!state.modelId) { showAlertModal('Falta modelo', 'Selecciona un modelo primero.'); return; }
+const turnSnapshots = new Map();
+const turnSnapKey = (name, idx) => `${state.profile || ''}\u0000${name}\u0000${idx}`;
 
-  const atts = state.attachments.filter(a => a.status === 'ready' && a.id);
-  const attRefs = atts.map(a => ({ id: a.id, name: a.name, kind: a.kind }));
-  clearAttachments();
-  state.draft = '';
+function defaultTurnOpts(name, sess) {
+  const isIncog = !!sess.incognito;
+  const toolGroups = ['web', 'vault', 'html', 'workspace'].filter(k => capOn(k, isIncog));
+  if (toolGroups.length) toolGroups.push('skills');
+  return {
+    model: state.modelId,
+    temperature: state.temp,
+    top_p: state.topP,
+    max_tokens: state.maxTok || null,
+    num_ctx: state.ctx === 'auto' ? null : ctxTokens(state.ctx),
+    // null = el backend usa SOUL.md fresco del perfil; solo un override explícito viaja
+    system: getSoulOverride(name),
+    use_tools: toolGroups.length > 0,
+    tool_groups: toolGroups,
+    think: state.caps.thinking,
+    use_memory: isIncog ? false : state.caps.memoria,
+    incognito: isIncog,
+    mcp_servers: state.selectedMcps,
+  };
+}
+
+async function runTurn(name, sess, text, attRefs, opts, priorHistory) {
+  const isIncog = !!sess.incognito;
   state.sending = true;
   state.abortCtrl = new AbortController();
 
-  const name = state.activeId;
-  const sess = state.sessions[name];
-  const isIncog = !!sess.incognito;
-  const priorHistory = isIncog
-    ? (sess.messages || []).map(m => ({ role: m.role, content: m.content }))
-    : [];
   sess.messages.push(attRefs.length ? { role: 'user', content: text, attachments: attRefs } : { role: 'user', content: text });
   sess.updated = Date.now() / 1000;
 
   // assistant message placeholder
   const aiIdx = sess.messages.length;
-  sess.messages.push({ role: 'assistant', content: '', think: '', streaming: true, model: state.modelId });
+  sess.messages.push({ role: 'assistant', content: '', think: '', streaming: true, model: opts.model || state.modelId });
+  turnSnapshots.set(turnSnapKey(name, aiIdx), { text, attRefs, opts: { ...opts } });
   render();
-
-  const toolGroups = ['web', 'vault', 'html', 'workspace'].filter(k => capOn(k, isIncog));
-  if (toolGroups.length) toolGroups.push('skills');
 
   try {
     const body = {
       session: name,
       message: text,
-      model: state.modelId,
-      temperature: state.temp,
-      top_p: state.topP,
-      max_tokens: state.maxTok || null,
-      num_ctx: state.ctx === 'auto' ? null : ctxTokens(state.ctx),
-      // null = el backend usa SOUL.md fresco del perfil; solo un override explícito viaja
-      system: getSoulOverride(name),
-      use_tools: toolGroups.length > 0,
-      tool_groups: toolGroups,
-      think: state.caps.thinking,
-      use_memory: isIncog ? false : state.caps.memoria,
-      incognito: isIncog,
+      ...opts,
       history: priorHistory,
-      mcp_servers: state.selectedMcps,
     };
     // sin adjuntos el request queda idéntico al de siempre
     if (attRefs.length) body.attachments = attRefs.map(a => a.id);
@@ -4132,10 +4149,7 @@ async function sendMessage() {
     const last = sess.messages[sess.messages.length - 1];
     if (last && last.streaming) { last.streaming = false; }
     sess.updated = Date.now() / 1000;
-    if (!isIncog) {
-      await saveSession(name, sess);
-      await autoTitleIfDefault(name, text || attRefs[0]?.name || '');
-    }
+    if (!isIncog) await saveSession(name, sess);
     render();
     // auto-compact: free up context once we cross 85% usage, if enabled
     if (!isIncog && state.autoCompact && !state.compacting) {
@@ -4143,6 +4157,67 @@ async function sendMessage() {
       if (ratio > 0.85) await compactChat();
     }
   }
+}
+
+async function sendMessage() {
+  const text = state.draft.trim();
+  // block while compacting: both would write the same session (race)
+  if (!canSendNow()) return;
+  if (!state.activeId) await newChat();
+  if (!state.modelId) { showAlertModal('Falta modelo', 'Selecciona un modelo primero.'); return; }
+
+  const atts = state.attachments.filter(a => a.status === 'ready' && a.id);
+  const attRefs = atts.map(a => ({ id: a.id, name: a.name, kind: a.kind }));
+  clearAttachments();
+  state.draft = '';
+
+  const name = state.activeId;
+  const sess = state.sessions[name];
+  const isIncog = !!sess.incognito;
+  const priorHistory = isIncog
+    ? (sess.messages || []).map(m => ({ role: m.role, content: m.content }))
+    : [];
+  const opts = defaultTurnOpts(name, sess);
+  await runTurn(name, sess, text, attRefs, opts, priorHistory);
+}
+
+async function retryMessage(idx) {
+  if (state.sending || state.compacting) return;
+  const name = state.activeId;
+  const sess = state.sessions[name];
+  if (!sess) return;
+  const failed = sess.messages[idx];
+  const userMsg = sess.messages[idx - 1];
+  if (!failed || failed.role !== 'assistant' || !failed.error ||
+      !userMsg || userMsg.role !== 'user') return;
+  const isIncog = !!sess.incognito;
+  const snap = turnSnapshots.get(turnSnapKey(name, idx));
+  const text = userMsg.content || '';
+  const attRefs = Array.isArray(userMsg.attachments)
+    ? userMsg.attachments.map(a => ({ id: a.id, name: a.name, kind: a.kind }))
+    : [];
+  // remove the failed exchange (user + assistant) so the retry does not duplicate the user
+  // message, locally or on the server, then send it again with the same options/attachments
+  sess.messages.splice(idx - 1, 2);
+  const remap = (obj) => {
+    const out = {};
+    for (const [k, v] of Object.entries(obj || {})) {
+      const n = parseInt(k, 10);
+      if (n < idx - 1) out[k] = v;
+      else if (n > idx) out[String(n - 2)] = v;
+    }
+    return out;
+  };
+  if (sess.tools) sess.tools = remap(sess.tools);
+  if (sess.mem) sess.mem = remap(sess.mem);
+  if (!isIncog) {
+    try { await saveSession(name, sess); } catch (e) { console.warn('No se pudo limpiar el turno fallido:', e); }
+  }
+  const opts = snap ? snap.opts : defaultTurnOpts(name, sess);
+  const priorHistory = isIncog
+    ? (sess.messages || []).map(m => ({ role: m.role, content: m.content }))
+    : [];
+  await runTurn(name, sess, text, attRefs, opts, priorHistory);
 }
 
 function handleEvent(ev, sess, aiIdx, name) {
@@ -4180,10 +4255,14 @@ function handleEvent(ev, sess, aiIdx, name) {
     }
     if (ev.calls?.length) sess.tools[aiIdx] = ev.calls;
     if (ev.saved_facts?.length) { sess.mem = sess.mem || {}; sess.mem[aiIdx] = ev.saved_facts; }
+    if (ev.interrupted) m.interrupted = true;
+    if (ev.title) sess.title = ev.title;
   } else if (ev.type === 'error') {
     m.error = true;
+    if (ev.text) m.content = ev.text;
   } else if (ev.type === 'warning') {
     console.warn(ev.text);
+    showToast(ev.text || 'Aviso', 3500);
   }
   // throttled updates; during streaming, patch ONLY the live nodes (no full re-render → no flicker)
   if (!state._raf) {

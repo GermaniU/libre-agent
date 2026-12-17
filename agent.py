@@ -111,6 +111,8 @@ def run_turn(model, history, prompt, soul, *, channel="web", temperature=0.4,
                     yield {"type": "token", "token": pl}
                 elif kind == "think":
                     yield {"type": "think", "token": pl}
+                elif kind == "warning":
+                    yield {"type": "warning", "text": pl}
                 elif kind == "tool":
                     name, args = pl
                     yield {"type": "tool", "name": name, "args": args}
@@ -120,10 +122,14 @@ def run_turn(model, history, prompt, soul, *, channel="web", temperature=0.4,
                 elif kind == "done":
                     reply, calls_log, usage = pl["reply"], pl["calls"], pl["usage"]
         else:
+            warnings = []
             reply, calls_log, usage = clients.chat_with_tools(
                 model, messages, temperature=temperature, bridge=bridge,
                 use_tools=use_tools, tool_groups=tool_groups,
-                think=think, on_tool=on_tool, options=options)
+                think=think, on_tool=on_tool, options=options,
+                on_warning=warnings.append)
+            for msg in warnings:
+                yield {"type": "warning", "text": msg}
         saved_ok = True
         if config.SOURCE_VERIFY:
             issues = verify.check(reply, calls_log, prompt)
