@@ -22,7 +22,7 @@
     "params": {}
   },
   "vault_recent": {
-    "description": "Qué trabajó el usuario últimamente: lista notas modificadas y devuelve las daily notes de los últimos N días.",
+    "description": "Qué trabajó el usuario últimamente: lista notas modificadas y devuelve las daily notes de los últimos N días. Con ámbito restringido (VAULT_ALLOW), solo lista lo que está dentro de tu ámbito.",
     "params": {
       "days": "Días hacia atrás (default 7)"
     }

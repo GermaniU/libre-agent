@@ -82,20 +82,39 @@ def vault_pull():
     return out[:1500] or "pull sin salida"
 
 
+def _allow_norm(allow):
+    return [str(a).strip().strip("/").replace("\\", "/") for a in (allow or [])]
+
+
+def _allow_matches(path, allow_norm):
+    """True si un path vault-relativo cae dentro de VAULT_ALLOW.
+
+    Entrada de archivo: coincidencia exacta. Entrada de carpeta: prefijo con
+    frontera en '/', así 'Notas' NO habilita 'Notas Privadas/x.md'.
+    """
+    p = str(path).strip().strip("/").replace("\\", "/")
+    for a in allow_norm:
+        if p == a:
+            return True
+        if p.startswith(a.rstrip("/") + "/"):
+            return True
+    return False
+
+
 def vault_recent(days=7):
     """What was worked on recently: vault notes modified in the last N days.
 
     Uses git (log + status) instead of os.walk over /mnt/c: the Windows FS from WSL
     is extremely slow with 1000+ files; git resolves the same thing instantly and captures both
-    recent commits and uncommitted changes.
+    recent commits and uncommitted changes. Con VAULT_ALLOW el resultado se FILTRA al
+    ámbito (nada fuera del allowlist se lista) en vez de rechazarse.
     """
     import datetime
     import os
     import subprocess
     if not _vault_root():
         return NO_VAULT
-    if config.VAULT_ALLOW:
-        return "Error: vault_recent no está disponible con VAULT_ALLOW (no puede filtrar el ámbito)."
+    allow_norm = _allow_norm(config.VAULT_ALLOW)
     days = int(days)
     root = config.VAULT_DIR
     recent = set()
@@ -117,9 +136,17 @@ def vault_recent(days=7):
                 recent.add(p)
     except Exception as e:
         return f"vault_recent: no pude consultar git ({e}). ¿El vault es un repo git en {root}?"
+    # Con VAULT_ALLOW: filtrar al ámbito; nada fuera del allowlist se lista.
+    hidden = 0
+    if allow_norm:
+        before = len(recent)
+        recent = {p for p in recent if _allow_matches(p, allow_norm)}
+        hidden = before - len(recent)
     # daily notes go by filename (date), which is more reliable than mtime
     dailies = []
-    if config.VAULT_DAILY_DIR:
+    daily_ok = config.VAULT_DAILY_DIR and (
+        not allow_norm or _allow_matches(config.VAULT_DAILY_DIR, allow_norm))
+    if daily_ok:
         today = datetime.date.today()
         for i in range(days):
             d = today - datetime.timedelta(days=i)
@@ -127,7 +154,8 @@ def vault_recent(days=7):
             if os.path.exists(p):
                 with open(p, encoding="utf-8", errors="replace") as f:
                     dailies.append(f"### Daily {d.isoformat()}\n{f.read()[:2500]}")
-    out = f"Notas modificadas en los últimos {days} días ({len(recent)}):\n"
+    scope = " en tu ámbito" + (f" ({hidden} fuera)" if hidden else "") if allow_norm else ""
+    out = f"Notas modificadas en los últimos {days} días ({len(recent)}{scope}):\n"
     out += "\n".join(f"- {p}" for p in sorted(recent)[:40]) or "(ninguna — quizás falte vault_pull)"
     if dailies:
         out += "\n\n" + "\n\n".join(dailies)
