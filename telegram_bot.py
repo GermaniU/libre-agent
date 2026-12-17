@@ -294,6 +294,7 @@ def handle_chat(chat, text):
     for ev in agent.run_turn(
         state["model"], state["messages"], text, _soul(),
         channel="telegram", use_memory=True, bridge=state["bridge"],
+        options={"num_predict": config.TELEGRAM_MAX_TOKENS},
         stream=False, on_tool=lambda n, a: typing(chat),
     ):
         if ev["type"] == "done":

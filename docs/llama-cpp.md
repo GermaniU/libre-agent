@@ -56,7 +56,7 @@ Se editan en `~/llama.cpp-bin/run-llama.sh`:
 
 ## Integración con LocalAgent
 
-- `config.LLAMACPP_URL` (default `http://localhost:8080/v1`, vacío = deshabilitado).
+- `config.LLAMACPP_URL` (vacío por defecto = deshabilitado; ej. `http://localhost:8080/v1`).
 - Si el server está arriba, sus modelos **aparecen en el selector** de LocalAgent junto a los
   de ollama (etiquetados `llama.cpp`).
 - LocalAgent rutea el chat a `/v1/chat/completions` (streaming) cuando eliges ese modelo.

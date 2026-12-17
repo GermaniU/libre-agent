@@ -498,3 +498,8 @@ def _drop_mcp(name):
         mcp_bridge.reset_profile(name)
     except Exception:
         log.debug("could not reset MCP pool for profile %r", name, exc_info=True)
+    try:
+        import memory
+        memory.reset_profile(name)
+    except Exception:
+        log.debug("could not reset memory bridges for profile %r", name, exc_info=True)

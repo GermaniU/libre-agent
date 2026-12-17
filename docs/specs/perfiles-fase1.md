@@ -1,7 +1,7 @@
 # Spec — Perfiles con cambio en caliente + panel de agente (Fase 1)
 
 Estado: APROBADO — implementado en feat/perfiles-hot-swap
-Rama: `feat/perfiles-hot-swap` (worktree `~/Sites/libre-agent-wt/perfiles`, base `0719e8d` = `private/pop-deploy`)
+Rama: `feat/perfiles-hot-swap` (worktree `/ruta/a/libre-agent`, base `0719e8d` = `private/pop-deploy`)
 Fase 2 (fuera de alcance): Skills, Modelo por perfil, bot de Telegram multi-perfil.
 
 ## 1. Problema

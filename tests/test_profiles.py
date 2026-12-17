@@ -16,6 +16,7 @@ import agent
 import api
 import config
 import mcp_bridge
+import memory
 import profiles
 import store
 
@@ -253,6 +254,37 @@ def test_pool_por_perfil_y_servidor(fake_mcp):
     mcp_bridge.reset_profile("libr")
     assert mcp_bridge._pool == {}
     assert all(b.closed for b in fake_mcp.created)
+
+
+def test_bridge_de_memoria_se_invalida_al_borrar_y_recrear_perfil(fake_mcp, monkeypatch):
+    class MemFakeBridge(FakeBridge):
+        def call(self, qname, args, timeout=300):
+            return json.dumps([{"content": f"from {self.db}", "score": 1.0}])
+
+    monkeypatch.setattr(mcp_bridge, "MCPBridge", MemFakeBridge)
+    monkeypatch.setattr(memory, "_bridges", {})
+    cfg = {"memory_backend": "mcp", "memory_mcp_server": "diario"}
+    da = mk("mem", cfg=cfg, mcp={})
+    first = os.path.join(da, "first.db")
+    mk("mem", cfg=cfg, mcp={"diario": {"command": "mcp-memory", "args": ["--stdio"],
+                                       "env": {"DB_PATH": first}}})
+    with profiles.use("mem"):
+        assert memory.recall("q") == [f"from {first}"]
+        old = memory._bridges[("mem", "diario")]
+    assert old is not None and not old.closed
+
+    profiles.trash("mem")
+    assert old.closed
+    assert ("mem", "diario") not in memory._bridges
+
+    mk("mem", cfg=cfg, mcp={})
+    second = os.path.join(da, "second.db")
+    mk("mem", cfg=cfg, mcp={"diario": {"command": "mcp-memory", "args": ["--stdio"],
+                                       "env": {"DB_PATH": second}}})
+    with profiles.use("mem"):
+        assert memory.recall("q") == [f"from {second}"]
+        new = memory._bridges[("mem", "diario")]
+    assert new is not old and not new.closed
 
 
 def test_endpoints_mcps_operan_sobre_el_mcp_json_del_perfil(client):
