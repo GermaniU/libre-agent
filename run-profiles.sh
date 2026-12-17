@@ -108,6 +108,7 @@ fi
 
 echo "→ Modelo: $DEFAULT_MODEL"
 echo "→ Perfiles: $LOCALAGENT_HOME/profiles (por defecto: ${LOCALAGENT_DEFAULT_PROFILE:-ninguno → legacy})"
+export PORT   # write_html lee PORT para anunciar la URL correcta (el default 8585 anunciaba un puerto equivocado)
 echo "→ UI en http://127.0.0.1:$PORT"
 cd "$REPO"
 if [[ -x ./.venv/bin/uvicorn ]]; then UVICORN=./.venv/bin/uvicorn; else UVICORN="python3 -m uvicorn"; fi
