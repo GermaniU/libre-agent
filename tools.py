@@ -4,6 +4,7 @@ Each tool ALWAYS returns a string (what the model sees as the result).
 """
 import json
 import logging
+import os
 import re
 
 import requests
@@ -293,12 +294,17 @@ def vault_list_dir(path=""):
                      for e in entries)
 
 
+# Directorio de las páginas generadas por write_html; se crea on demand: un checkout/worktree
+# fresco no trae static/ (su contenido está gitignored) y open(path,'w') fallaba con Errno 2.
+STATIC_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
+
+
 def write_html(filename, content, title=""):
     """Save an HTML page in static/ and return the URLs to open it."""
-    import os
     import socket
     name = re.sub(r"[^a-zA-Z0-9_-]", "-", os.path.splitext(filename)[0]).strip("-") or "pagina"
-    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static", f"{name}.html")
+    os.makedirs(STATIC_DIR, exist_ok=True)
+    path = os.path.join(STATIC_DIR, f"{name}.html")
     html = content
     if "<html" not in html.lower():
         html = (
